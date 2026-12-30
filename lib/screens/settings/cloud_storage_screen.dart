@@ -10,11 +10,9 @@ import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/file_type_icon.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_controller.dart';
-import 'file_management_screen.dart';
 
-/// 云端存储详情（块6 TG 式布局）：
-/// 总量环形图 + 分类占比条 + 大文件列表（格式图标/类型/上传时间/来源设备/大小/删除）。
-/// 配额 10GB 为模拟，数值按本地文件真实统计；清理大文件真实删除本地文件。
+/// 云端存储详情（TG 式）：环形图 + 总大小、分类占比、绿色清理按钮、大文件列表。
+/// 无小字说明，删除说明只出现在确认弹窗里。
 class CloudStorageScreen extends StatefulWidget {
   const CloudStorageScreen({super.key});
 
@@ -141,7 +139,7 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
     final bool ok = await showConfirmDialog(
       context,
       title: '删除文件',
-      content: '确定删除「${f.filename}」吗？本地文件将一并删除。',
+      content: '确定删除「${f.filename}」吗？删除后云端与本地文件将一并删除，此操作不可恢复。',
       confirmText: '删除',
     );
     if (!ok || !mounted) return;
@@ -200,8 +198,8 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                               quota: _quota,
                               trackColor:
                                   scheme.onSurface.withValues(alpha: 0.10),
-                              centerTop: _percent(_used, _quota),
-                              centerBottom: '已用',
+                              centerTop: _fmt(_used),
+                              centerBottom: '/ 10 GB',
                               centerColor: scheme.onSurface,
                               mutedColor: scheme.onSurfaceVariant,
                             ),
@@ -210,29 +208,10 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    children: [
-                                      const Text('云端用量',
-                                          style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w600)),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: scheme.primary
-                                              .withValues(alpha: 0.12),
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                        ),
-                                        child: Text('模拟配额',
-                                            style: TextStyle(
-                                                fontSize: 11,
-                                                color: scheme.primary)),
-                                      ),
-                                    ],
-                                  ),
+                                  const Text('云端用量',
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 8),
                                   Text('${_fmt(_used)} / 10 GB',
                                       style: const TextStyle(
@@ -275,22 +254,28 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '注：10 GB 配额为模拟展示，用量按本地文件真实统计；服务器接入后以云端为准。已用占比 ${_percent(_used, _quota)}。',
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant),
-                        ),
                         const SizedBox(height: 14),
                         // 清理大文件入口：滚动到下方大文件列表
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton.icon(
+                          child: FilledButton.icon(
                             onPressed:
                                 _files.isEmpty ? null : _scrollToBigFiles,
                             icon: const Icon(Icons.cleaning_services_outlined,
                                 size: 18),
                             label: const Text('清理大文件'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF34C759),
+                              foregroundColor: Colors.white,
+                              disabledBackgroundColor:
+                                  const Color(0xFF34C759)
+                                      .withValues(alpha: 0.35),
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -329,31 +314,18 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                 // ---- 大文件列表（按大小排序） ----
                 Row(
                   key: _bigSectionKey,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
                   children: [
-                    const Text('清理大文件',
+                    const Text('大文件',
                         style: TextStyle(
                             fontSize: 15, fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _files.isEmpty
-                            ? '按大小排序'
-                            : '按大小排序 · 共 ${_files.length} 个 · 合计 ${_fmt(_used)}',
+                    const Spacer(),
+                    if (_files.isNotEmpty)
+                      Text(
+                        '${_files.length} 个 · ${_fmt(_used)}',
                         style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                            fontSize: 13, color: scheme.onSurfaceVariant),
                       ),
-                    ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '删除为真实删除本地文件，删除前会二次确认。',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 10),
                 if (_files.isEmpty)
@@ -381,18 +353,6 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                       ],
                     ),
                   ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const FileManagementScreen()),
-                    ),
-                    child: const Text('查看全部文件'),
-                  ),
-                ),
                 const SizedBox(height: 16),
               ],
             ),
@@ -459,34 +419,27 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
   Widget _bigFileRow(BuildContext context, FileModel f) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
       leading: FileTypeIcon(filename: f.filename, size: 44),
       title: Text(f.filename,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 14)),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 2),
-          Text(
-            '${FileTypeIcon.labelFor(f.filename)} · ${f.formattedSize}',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Text(
-            '${_fmtTime(f.createdAt)} · 来自 ${_sourceOf(f)}',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+      subtitle: Text(
+        '${f.formattedSize} · ${FileTypeIcon.labelFor(f.filename)} · ${_fmtTime(f.createdAt)} · ${_sourceOf(f)}',
+        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
-      trailing: IconButton(
-        icon: const Icon(Icons.delete_outline, color: Colors.red),
-        tooltip: '删除',
-        onPressed: () => _deleteFile(f),
+      trailing: SizedBox(
+        width: 40,
+        child: IconButton(
+          icon: const Icon(Icons.delete_outline, color: Color(0xFFE5484D)),
+          tooltip: '删除',
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
+          onPressed: () => _deleteFile(f),
+        ),
       ),
     );
   }
@@ -539,7 +492,7 @@ class _UsageRing extends StatelessWidget {
             children: [
               Text(centerTop,
                   style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 16,
                       fontWeight: FontWeight.w700,
                       color: centerColor)),
               Text(centerBottom,

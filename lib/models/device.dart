@@ -5,6 +5,8 @@ class Device {
   final String deviceName;
   final String deviceType;
   final bool isMaster;
+  final String category;
+  final String? avatar;
 
   /// 在线状态（第一阶段为模拟）
   final bool isOnline;
@@ -17,10 +19,21 @@ class Device {
     required this.deviceName,
     required this.deviceType,
     this.isMaster = false,
+    String? category,
+    this.avatar,
     this.isOnline = false,
     this.lastActive,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+  }) : category = category ?? inferCategory(deviceType),
+       createdAt = createdAt ?? DateTime.now();
+
+  static String inferCategory(String type) {
+    final t = type.toLowerCase();
+    if (t.contains('tablet') || t.contains('ipad')) return '平板';
+    if (t.contains('server')) return '服务器';
+    if (t.contains('windows') || t.contains('mac') || t.contains('linux') || t.contains('desktop')) return '电脑';
+    return '手机';
+  }
 
   String get initials {
     final String name = deviceName.trim();
@@ -30,6 +43,8 @@ class Device {
 
   Device copyWith({
     String? deviceName,
+    String? category,
+    String? avatar,
     bool? isOnline,
     DateTime? lastActive,
   }) {
@@ -38,6 +53,8 @@ class Device {
       deviceId: deviceId,
       deviceName: deviceName ?? this.deviceName,
       deviceType: deviceType,
+      category: category ?? this.category,
+      avatar: avatar ?? this.avatar,
       isMaster: isMaster,
       isOnline: isOnline ?? this.isOnline,
       lastActive: lastActive ?? this.lastActive,
@@ -51,6 +68,8 @@ class Device {
       'device_id': deviceId,
       'device_name': deviceName,
       'device_type': deviceType,
+      'category': category,
+      'avatar': avatar,
       'is_master': isMaster ? 1 : 0,
       'is_online': isOnline ? 1 : 0,
       'last_active': lastActive?.toIso8601String(),
@@ -62,8 +81,10 @@ class Device {
     return Device(
       id: map['id']?.toString() ?? '',
       deviceId: map['device_id']?.toString() ?? '',
-      deviceName: map['device_name']?.toString() ?? '未知设备',
+      deviceName: (map['device_name']?.toString() ?? '未知设备').replaceAll('（模拟）', ''),
       deviceType: map['device_type']?.toString() ?? 'unknown',
+      category: (map['category']?.toString().isNotEmpty ?? false) ? map['category'].toString() : null,
+      avatar: (map['avatar']?.toString().isNotEmpty ?? false) ? map['avatar'].toString() : null,
       isMaster: map['is_master'] == 1 || map['is_master'] == true,
       isOnline: map['is_online'] == 1 || map['is_online'] == true,
       lastActive: map['last_active'] != null

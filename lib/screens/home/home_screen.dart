@@ -15,6 +15,7 @@ import '../../models/message.dart';
 import '../../services/local/app_settings.dart';
 import '../../utils/shortcut_handler.dart';
 import '../../widgets/attach/attachment_sheet.dart';
+import 'package:breeze/widgets/common/device_avatar.dart';
 import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/export_flow.dart';
 import '../../widgets/common/share_sheet.dart';
@@ -44,11 +45,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _searchOpen = false;
   // 录音（块5 Muse 式）：点麦克风进录音状态（波形+计时，可取消/停止发送）；
-  // 长按麦克风或长按空输入框为按住说话，松开发送、上滑取消。
+  // 长按麦克风或长按空输入框为按住说话，松开发送、左滑取消、右滑转文字。
   bool _recording = false;
   bool _holdRecording = false;
   bool _holdActive = false;
   bool _holdCancelArmed = false;
+  bool _holdTranscribeArmed = false;
+  double _holdDx = 0;
+  // 停止录音后的待发送语音（不假装转文字，确认后再发送）
+  bool _recordPending = false;
+  String? _pendingRecordPath;
+  int _pendingRecordSeconds = 0;
+  // 双击头像进入的设备视图过滤（仅本页状态，不改 controller）
+  Device? _deviceFilter;
+  // 每条气泡的 GlobalKey：长按菜单按气泡 RenderBox 对齐，不用手指位置
+  final Map<String, GlobalKey> _bubbleKeys = {};
   int _recordSeconds = 0;
   Timer? _recordTimer;
   Timer? _holdTimer;
@@ -145,6 +156,51 @@ class _HomeScreenState extends State<HomeScreen> {
     return d?.deviceName ?? '全部设备';
   }
 
+  /// 选字菜单中文化：剪切/复制/粘贴/全选（保留系统按钮的可用性与动作）
+  Widget _chineseContextMenu(
+      BuildContext context, EditableTextState editableTextState) {
+    const Map<ContextMenuButtonType, String> labels = {
+      ContextMenuButtonType.cut: '剪切',
+      ContextMenuButtonType.copy: '复制',
+      ContextMenuButtonType.paste: '粘贴',
+      ContextMenuButtonType.selectAll: '全选',
+      ContextMenuButtonType.delete: '删除',
+      ContextMenuButtonType.lookUp: '查询',
+      ContextMenuButtonType.searchWeb: '搜索',
+      ContextMenuButtonType.share: '分享',
+      ContextMenuButtonType.liveTextInput: '实况文本',
+    };
+    final List<ContextMenuButtonItem> items =
+        editableTextState.contextMenuButtonItems
+            .where((item) => labels.containsKey(item.type))
+            .map((item) => ContextMenuButtonItem(
+                  onPressed: item.onPressed,
+                  type: item.type,
+                  label: labels[item.type],
+                ))
+            .toList();
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editableTextState.contextMenuAnchors,
+      buttonItems: items,
+    );
+  }
+
+  /// 关闭搜索框：有搜索词时保留过滤，顶栏留可清除 chip；无词直接关闭
+  void _closeSearch(HomeController controller) {
+    if (_searchController.text.trim().isEmpty) {
+      _searchController.clear();
+      controller.setSearch('');
+    }
+    setState(() => _searchOpen = false);
+    _inputFocus.unfocus();
+  }
+
+  void _clearSearchFilter(HomeController controller) {
+    _searchController.clear();
+    controller.setSearch('');
+    setState(() => _searchOpen = false);
+  }
+
   // ---------- 顶栏动作 ----------
   Future<void> _openScan() async {
     final dynamic result = await Navigator.push(
@@ -154,39 +210,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     if (result is String && result.isNotEmpty) {
       await context.read<HomeController>().handleScanResult(result, context);
-    }
-  }
-
-  /// 设备头像底色（原型各设备彩色 devav，按类型/ id 稳定取色）
-  Color _deviceColor(Device device) {
-    switch (device.deviceType) {
-      case 'windows':
-        return const Color(0xFF0EA5E9);
-      case 'macos':
-        return const Color(0xFF6366F1);
-      case 'ios':
-        return const Color(0xFF111827);
-      case 'android':
-        return device.deviceId.startsWith('sim-')
-            ? const Color(0xFFA855F7)
-            : const Color(0xFF111827);
-      default:
-        return const Color(0xFF22C55E);
-    }
-  }
-
-  IconData _deviceIcon(Device device) {
-    switch (device.deviceType) {
-      case 'windows':
-        return Icons.laptop_windows_outlined;
-      case 'macos':
-        return Icons.laptop_mac_outlined;
-      case 'ios':
-        return Icons.phone_iphone_outlined;
-      case 'android':
-        return Icons.phone_android_outlined;
-      default:
-        return Icons.devices_outlined;
     }
   }
 
@@ -216,24 +239,20 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           child: Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: device == null
-                      ? const Color(0xFF3B82F6)
-                      : _deviceColor(device),
-                  borderRadius: BorderRadius.circular(
-                      context.read<AppSettings>().avatarCircle ? 20 : 13),
+              if (device != null)
+                DeviceAvatar(device: device, size: 40, circle: context.read<AppSettings>().avatarCircle)
+              else
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3B82F6),
+                    borderRadius: BorderRadius.circular(
+                        context.read<AppSettings>().avatarCircle ? 20 : 13),
+                  ),
+                  child: const Icon(Icons.devices_outlined,
+                      color: Colors.white, size: 21),
                 ),
-                child: Icon(
-                  device == null
-                      ? Icons.devices_outlined
-                      : _deviceIcon(device),
-                  color: Colors.white,
-                  size: 21,
-                ),
-              ),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(
@@ -270,8 +289,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             device == null
                                 ? '统一瀑布流'
                                 : (device.isOnline
-                                    ? '在线（模拟）'
-                                    : '离线（模拟）'),
+                                    ? '在线'
+                                    : '离线'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 12, color: subColor),
@@ -405,11 +424,86 @@ class _HomeScreenState extends State<HomeScreen> {
   // ---------- 录音（块5） ----------
   /// 点麦克风：进录音状态 / 录音中点发送按钮结束（见输入胶囊）
   Future<void> _toggleRecord() async {
+    if (_recordPending) {
+      await _sendPendingRecord();
+      return;
+    }
     if (_recording) {
       await _stopAndSendRecord();
       return;
     }
     await _startRecord(hold: false);
+  }
+
+  /// 点停止：结束录音进入待发送（保留波形/时长，不假装转文字）
+  Future<void> _stopRecordPending() async {
+    if (!_recording) return;
+    final int seconds = _recordStartedAt == null
+        ? _recordSeconds
+        : DateTime.now().difference(_recordStartedAt!).inSeconds;
+    final String? path = await _recorder.stop();
+    _teardownRecordUi();
+    if (!mounted) return;
+    final String? pendingPath = path ?? _recordPath;
+    if (pendingPath == null || !File(pendingPath).existsSync()) {
+      Toast.warning(context, '录音文件不存在');
+      return;
+    }
+    if (seconds < 1) {
+      Toast.warning(context, '录音太短');
+      try {
+        await File(pendingPath).delete();
+      } catch (_) {}
+      return;
+    }
+    setState(() {
+      _recordPending = true;
+      _pendingRecordPath = pendingPath;
+      _pendingRecordSeconds = seconds;
+    });
+  }
+
+  Future<void> _sendPendingRecord() async {
+    final String? path = _pendingRecordPath;
+    final int seconds = _pendingRecordSeconds;
+    if (path == null || !File(path).existsSync()) {
+      setState(() {
+        _recordPending = false;
+        _pendingRecordPath = null;
+      });
+      Toast.warning(context, '录音文件不存在');
+      return;
+    }
+    setState(() {
+      _recordPending = false;
+      _pendingRecordPath = null;
+    });
+    await context.read<HomeController>().sendFileMessage(
+          path,
+          targetDeviceId: _effectiveTargetId,
+          type: 'voice',
+          displayName:
+              '语音_${DateTime.now().millisecondsSinceEpoch}.m4a',
+          durationSeconds: seconds,
+        );
+    if (!mounted) return;
+    if (_mentionDevice != null) setState(() => _mentionDevice = null);
+    Toast.success(context, '语音已发送（本地）');
+  }
+
+  Future<void> _cancelPendingRecord() async {
+    final String? path = _pendingRecordPath;
+    setState(() {
+      _recordPending = false;
+      _pendingRecordPath = null;
+      _pendingRecordSeconds = 0;
+    });
+    if (path != null) {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+    }
+    if (mounted) Toast.info(context, '录音已取消');
   }
 
   Future<void> _startRecord({required bool hold}) async {
@@ -440,6 +534,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _recording = true;
         _holdRecording = hold;
         _holdCancelArmed = false;
+        _holdTranscribeArmed = false;
+        _holdDx = 0;
         _recordSeconds = 0;
         _recordStartedAt = DateTime.now();
         _waveLevels = List<double>.filled(28, 0.12);
@@ -468,6 +564,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (hold && !_holdActive) {
         if (_holdCancelArmed) {
           await _cancelRecord();
+        } else if (_holdTranscribeArmed) {
+          await _stopRecordPending();
+          if (mounted) Toast.info(context, '转文字即将上线，语音已保留待发送');
         } else {
           await _stopAndSendRecord();
         }
@@ -487,6 +586,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _recording = false;
         _holdRecording = false;
         _holdCancelArmed = false;
+        _holdTranscribeArmed = false;
+        _holdDx = 0;
       });
     }
   }
@@ -537,18 +638,30 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) Toast.info(context, '录音已取消');
   }
 
-  // 按住说话：长按麦克风 / 长按空输入框，松开发送、上滑取消
+  // 按住说话（QQ 式浮层）：长按输入框/麦克风收键盘，松手发送、
+  // 左滑取消、右滑转文字（占位提示，语音保留待发送，不假装转写）
   void _holdStart() {
     _holdActive = true;
     _holdCancelArmed = false;
+    _holdTranscribeArmed = false;
+    _holdDx = 0;
+    _inputFocus.unfocus(); // 收键盘
     _startRecord(hold: true);
   }
 
-  void _holdMove(double dy) {
+  void _holdMove(double dx) {
     if (!_holdRecording && !_holdActive) return;
-    final bool armed = dy < -70;
-    if (armed != _holdCancelArmed && mounted) {
-      setState(() => _holdCancelArmed = armed);
+    final bool cancel = dx < -70;
+    final bool transcribe = dx > 70;
+    if (mounted &&
+        (cancel != _holdCancelArmed ||
+            transcribe != _holdTranscribeArmed ||
+            (dx - _holdDx).abs() > 4)) {
+      setState(() {
+        _holdDx = dx;
+        _holdCancelArmed = cancel;
+        _holdTranscribeArmed = transcribe;
+      });
     }
   }
 
@@ -558,6 +671,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!wasActive || !_recording) return;
     if (_holdCancelArmed) {
       _cancelRecord();
+    } else if (_holdTranscribeArmed) {
+      _stopRecordPending().then((_) {
+        if (mounted) Toast.info(context, '转文字即将上线，语音已保留待发送');
+      });
     } else {
       _stopAndSendRecord();
     }
@@ -617,6 +734,7 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('编辑消息'),
         content: TextField(
           controller: textController,
+          contextMenuBuilder: _chineseContextMenu,
           autofocus: true,
           maxLines: 5,
           minLines: 1,
@@ -640,10 +758,10 @@ class _HomeScreenState extends State<HomeScreen> {
     textController.dispose();
   }
 
-  /// 长按浮动菜单（原型 .bubble-menu）：锚定长按位置上方，
-  /// 246 宽三列网格 + 小箭头，顶部空间不够时翻到下方；毛玻璃面。
+  /// 长按浮动菜单：底边对齐气泡顶边（气泡 RenderBox 的 Rect，
+  /// 不用手指位置，避免菜单压进气泡）；顶部不够时翻到气泡下方。
   Future<void> _showActionMenu(
-      Message message, HomeController controller, Offset anchor) async {
+      Message message, HomeController controller, Rect bubbleRect) async {
     final bool isFile = message.isFile;
     final List<(IconData, String, String)> items = isFile
         ? [
@@ -663,20 +781,22 @@ class _HomeScreenState extends State<HomeScreen> {
           ];
 
     const double menuW = 246;
-    // 每行约 62（图标21+间距5+字12+上下内边距18），两行 + 面内边距 14
-    const double menuH = 138;
+    // 网格：内宽 232、列间距 4，单格宽 74.7 / 高 58.3（宽高比 1.28）
+    final int rows = (items.length / 3).ceil();
+    final double menuH = 14 + rows * 58.3 + (rows - 1) * 4;
     final Size screen = MediaQuery.sizeOf(context);
     final double topInset = MediaQuery.viewPaddingOf(context).top;
-    final double left =
-        math.max(10, math.min(screen.width - menuW - 10, anchor.dx - menuW / 2));
-    double top = anchor.dy - menuH - 18;
+    final double left = math.max(
+        10, math.min(screen.width - menuW - 10, bubbleRect.center.dx - menuW / 2));
+    // 菜单底边 = 气泡顶边 - 12（箭头+间隙），不压气泡
+    double top = bubbleRect.top - menuH - 12;
     bool below = false;
     if (top < topInset + 86) {
-      top = anchor.dy + 18;
+      top = bubbleRect.bottom + 12;
       below = true;
     }
     final double arrowX =
-        math.max(26, math.min(menuW - 26, anchor.dx - left));
+        math.max(26, math.min(menuW - 26, bubbleRect.center.dx - left));
 
     final String? action = await showDialog<String>(
       context: context,
@@ -874,6 +994,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           Expanded(
                             child: TextField(
                               controller: textController,
+                              contextMenuBuilder: _chineseContextMenu,
                               maxLines: null,
                               expands: true,
                               autofocus: true,
@@ -886,7 +1007,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     : const Color(0xFF101828),
                               ),
                               decoration: InputDecoration(
-                                hintText: '随手记点什么…（输入 @ 定向设备）',
+                                hintText: '输入消息…',
                                 hintStyle: TextStyle(
                                   fontSize: 15,
                                   color: dark
@@ -978,7 +1099,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final controller = context.watch<HomeController>();
     final settings = context.watch<AppSettings>();
-    final List<Message> messages = controller.messages;
+    // 设备视图过滤：该设备发出或定向给该设备的消息（本页状态）
+    final List<Message> messages = _deviceFilter == null
+        ? controller.messages
+        : controller.messages
+            .where((m) =>
+                m.senderDeviceId == _deviceFilter!.deviceId ||
+                m.targetDeviceId == _deviceFilter!.deviceId)
+            .toList();
     final String initial = settings.account.isNotEmpty
         ? settings.account.substring(0, 1).toUpperCase()
         : 'B';
@@ -991,23 +1119,32 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               children: [
                 _topBar(controller, settings, initial),
-          Expanded(
-            child: controller.isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : messages.isEmpty
-                    ? _emptyState(controller)
-                    : ListView.builder(
-                        reverse: true,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        itemCount: messages.length,
-                        itemBuilder: (context, index) {
-                          final Message message =
-                              messages[messages.length - 1 - index];
-                          return _messageRow(
-                              context, controller, settings, message);
-                        },
-                      ),
-          ),
+                Expanded(
+                  // 点消息区空白关闭搜索（气泡自身有 onTap 抢占，
+                  // 点气泡不会误关；有搜索词时保留过滤+chip）
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _searchOpen
+                        ? () => _closeSearch(controller)
+                        : null,
+                    child: controller.isLoading
+                        ? const Center(child: CircularProgressIndicator())
+                        : messages.isEmpty
+                            ? _emptyState(controller)
+                            : ListView.builder(
+                                reverse: true,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 8),
+                                itemCount: messages.length,
+                                itemBuilder: (context, index) {
+                                  final Message message =
+                                      messages[messages.length - 1 - index];
+                                  return _messageRow(
+                                      context, controller, settings, message);
+                                },
+                              ),
+                  ),
+                ),
                 if (_multiMode)
                   _multiBar(controller)
                 else
@@ -1029,7 +1166,104 @@ class _HomeScreenState extends State<HomeScreen> {
           if (_devicePopOpen) _devicePop(controller, settings),
           if (_menuOpen) _mainMenu(controller),
           if (_mentionPopOpen && !_multiMode) _mentionPop(controller),
+          if (_holdRecording || (_holdActive && _recording))
+            _holdVoiceOverlay(),
         ],
+      ),
+    );
+  }
+
+  /// QQ 式按住说话浮层：波形+时长，左滑取消 / 右滑转文字，松手发送
+  Widget _holdVoiceOverlay() {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final String timer =
+        '${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}';
+    final String hint = _holdCancelArmed
+        ? '松手取消发送'
+        : (_holdTranscribeArmed ? '松手转文字' : '松开发送，左滑取消，右滑转文字');
+    return Positioned(
+      left: 24,
+      right: 24,
+      bottom: MediaQuery.viewPaddingOf(context).bottom + 110,
+      child: IgnorePointer(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Transform.translate(
+              offset: Offset(_holdDx.clamp(-60, 60).toDouble(), 0),
+              child: GlassSurface(
+                borderRadius: BorderRadius.circular(24),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.delete_outline,
+                            size: 22,
+                            color: _holdCancelArmed
+                                ? const Color(0xFFDC2626)
+                                : (dark ? Colors.white54 : Colors.black45)),
+                        const SizedBox(width: 16),
+                        SizedBox(
+                          height: 36,
+                          width: 150,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              for (final double level in _waveLevels)
+                                Expanded(
+                                  child: Container(
+                                    height: 4 + level * 30,
+                                    margin: const EdgeInsets.symmetric(
+                                        horizontal: 1.1),
+                                    decoration: BoxDecoration(
+                                      color: (_holdCancelArmed
+                                              ? const Color(0xFFDC2626)
+                                              : (dark
+                                                  ? Colors.white
+                                                  : const Color(0xFF101828)))
+                                          .withValues(alpha: 0.8),
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Icon(Icons.text_fields_outlined,
+                            size: 22,
+                            color: _holdTranscribeArmed
+                                ? const Color(0xFF3B82F6)
+                                : (dark ? Colors.white54 : Colors.black45)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(timer,
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()])),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              hint,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: _holdCancelArmed
+                    ? const Color(0xFFDC2626)
+                    : (dark ? Colors.white70 : const Color(0xFF475467)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1088,7 +1322,7 @@ class _HomeScreenState extends State<HomeScreen> {
       (Icons.devices_outlined, '设备管理', 'devices'),
       (Icons.folder_outlined, '文件管理', 'files'),
       (Icons.file_upload_outlined, '导出数据', 'export'),
-      (Icons.palette_outlined, '设置', 'settings'),
+      (Icons.settings_outlined, '设置', 'settings'),
     ];
     return Positioned(
       top: MediaQuery.viewPaddingOf(context).top + 76,
@@ -1284,6 +1518,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: TextField(
                       controller: _searchController,
+                      contextMenuBuilder: _chineseContextMenu,
                       autofocus: true,
                       onChanged: controller.setSearch,
                       style: TextStyle(
@@ -1304,11 +1539,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   _topIconButton(
                     icon: Icons.close,
                     tooltip: '关闭搜索',
-                    onPressed: () {
-                      _searchController.clear();
-                      controller.setSearch('');
-                      setState(() => _searchOpen = false);
-                    },
+                    // 有搜索词时保留过滤，顶栏留 chip 可清除
+                    onPressed: () => _closeSearch(controller),
                   ),
                 ],
               )
@@ -1325,16 +1557,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Row(
-                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                'Breeze',
+                              Flexible(
+                                child: Text(
+                                _deviceFilter?.deviceName ?? 'Breeze',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,
                                   color: dark
                                       ? Colors.white
                                       : const Color(0xFF101828),
+                                ),
                                 ),
                               ),
                               const SizedBox(width: 2),
@@ -1359,7 +1594,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               const SizedBox(width: 5),
                               Expanded(
                                 child: Text(
-                                  '发送到：${_targetLabel(controller, settings)}',
+                                  _deviceFilter != null
+                                      ? '设备视图 · 发送到：${_targetLabel(controller, settings)}'
+                                      : '发送到：${_targetLabel(controller, settings)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style:
@@ -1368,10 +1605,76 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ],
                           ),
+                          if (!_searchOpen &&
+                              _searchController.text.trim().isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: GestureDetector(
+                                onTap: () =>
+                                    setState(() => _searchOpen = true),
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      8, 3, 4, 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF3B82F6)
+                                        .withValues(alpha: 0.14),
+                                    border: Border.all(
+                                        color: const Color(0xFF3B82F6)
+                                            .withValues(alpha: 0.35)),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.search_outlined,
+                                          size: 13,
+                                          color: Color(0xFF3B82F6)),
+                                      const SizedBox(width: 4),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                            maxWidth: 120),
+                                        child: Text(
+                                          _searchController.text.trim(),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () =>
+                                            _clearSearchFilter(controller),
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: 3),
+                                          child: Icon(Icons.close, size: 14),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ),
+                  if (_deviceFilter != null)
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => _deviceFilter = null),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('返回全部',
+                          style: TextStyle(fontSize: 13)),
+                    ),
                   _topIconButton(
                     icon: Icons.search_outlined,
                     tooltip: '搜索',
@@ -1428,7 +1731,12 @@ class _HomeScreenState extends State<HomeScreen> {
             color: Colors.grey,
           ),
           const SizedBox(height: 12),
-          Text(searching ? '没有找到相关消息' : '暂无消息，发一条试试吧',
+          Text(
+              searching
+                  ? '没有找到相关消息'
+                  : (_deviceFilter != null
+                      ? '该设备暂无消息'
+                      : '暂无消息，发一条试试吧'),
               style: const TextStyle(color: Colors.grey)),
         ],
       ),
@@ -1443,7 +1751,11 @@ class _HomeScreenState extends State<HomeScreen> {
   ) {
     final bool isSelf = message.senderDeviceId == controller.selfDeviceId;
     final Device? sender = controller.deviceById(message.senderDeviceId);
+    final GlobalKey bubbleKey =
+        _bubbleKeys.putIfAbsent(message.id, () => GlobalKey());
     final Widget bubble = MessageBubble(
+      bubbleKey: bubbleKey,
+      device: sender,
       message: message,
       isSelf: isSelf,
       deviceName: controller.deviceNameOf(message.senderDeviceId),
@@ -1475,17 +1787,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   _selected.add(message.id);
                 }
               })
-          : null,
+          : () {}, // 占位 onTap：点气泡不触发消息区空白关搜索
       onLongPressStart: _multiMode
           ? null
-          : (details) =>
-              _showActionMenu(message, controller, details.globalPosition),
-      onAvatarDoubleTap: () async {
+          : (details) {
+              // 用气泡 RenderBox 对齐菜单，不用手指位置
+              final RenderObject? ro =
+                  bubbleKey.currentContext?.findRenderObject();
+              if (ro is! RenderBox || !ro.hasSize) return;
+              final Rect rect =
+                  ro.localToGlobal(Offset.zero) & ro.size;
+              _showActionMenu(message, controller, rect);
+            },
+      // 双击头像：进入该设备视图过滤消息，顶栏显示设备名+返回全部
+      onAvatarDoubleTap: () {
         if (sender == null) return;
-        await settings.setTargetDevice(sender.deviceId);
-        if (!mounted) return;
-        setState(() => _mentionDevice = null);
-        Toast.info(context, '发送到：${sender.deviceName}');
+        setState(() => _deviceFilter = sender);
       },
       // 长按消息头像：在输入框上方浮出 @ 设备列表并高亮该设备，点选后成标签
       onAvatarLongPress: () {
@@ -1625,13 +1942,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 输入框内 @ 标签（原型 .mentiontag）：设备头像 + @名称 + ✕ 取消，
-  /// 蓝色半透明底/边框，胶囊内不占整行
+  /// @ 标签独立胶囊：位于输入框上方（不挤压输入区宽度），
+  /// DeviceAvatar + @名称 + ✕ 取消
   Widget _mentionTag(AppSettings settings) {
     final Device device = _mentionDevice!;
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      margin: const EdgeInsets.only(bottom: 7),
       padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
       decoration: BoxDecoration(
         color: const Color(0xFF3B82F6).withValues(alpha: 0.16),
@@ -1642,19 +1958,10 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: _deviceColor(device),
-              borderRadius:
-                  BorderRadius.circular(settings.avatarCircle ? 11 : 7),
-            ),
-            child: Icon(_deviceIcon(device), color: Colors.white, size: 13),
-          ),
+          DeviceAvatar(device: device, size: 22, circle: settings.avatarCircle),
           const SizedBox(width: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 110),
+            constraints: const BoxConstraints(maxWidth: 180),
             child: Text(
               '@${device.deviceName}',
               maxLines: 1,
@@ -1711,12 +2018,16 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                _recording
-                    ? (_holdRecording
-                        ? (_holdCancelArmed
-                            ? '松手取消发送'
-                            : '松开发送，上滑取消')
-                        : '录音中，点右侧按钮发送，✕ 取消')
+                _recordPending
+                    ? '语音待发送，点发送按钮发出，垃圾桶删除'
+                    : _recording
+                        ? (_holdRecording
+                            ? (_holdCancelArmed
+                                ? '松手取消发送'
+                                : (_holdTranscribeArmed
+                                    ? '松手转文字'
+                                    : '松开发送，左滑取消，右滑转文字'))
+                            : '录音中，停止后待发送，或直接发送')
                     : (_mentionDevice != null
                         ? '发送到：${_mentionDevice!.deviceName}（@ 定向）'
                         : '发送到：${_targetLabel(controller, settings)}'),
@@ -1731,15 +2042,24 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          // @ 标签独立胶囊在输入框上方，不挤压输入区宽度
+          if (_mentionDevice != null && !_recording && !_recordPending)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _mentionTag(settings),
+              ),
+            ),
           // 输入胶囊：加号 / 语音 / 发送收进胶囊内部（Muse 式）；
-          // 录音时整条胶囊切换为波形+计时+取消/发送
+          // 录音/待发送时整条胶囊切换为垃圾桶+时长+波形+停止/发送
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             child: GlassCard(
               glass: settings.themeMode.isGlass,
               radius: 30,
               padding: const EdgeInsets.all(7),
-              child: _recording
+              child: (_recording || _recordPending)
                   ? _recordingBar(dark)
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
@@ -1754,10 +2074,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             onPressed: _openAttachmentSheet,
                           ),
                         ),
-                        if (_mentionDevice != null) ...[
-                          _mentionTag(settings),
-                          const SizedBox(width: 2),
-                        ],
                         Expanded(
                           // 长按空输入框 = 按住说话发语音条（有字时不劫持选字）
                           child: Listener(
@@ -1778,7 +2094,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             onPointerMove: (event) {
                               if (_holdStartPos != null) {
                                 _holdMove(
-                                    event.position.dy - _holdStartPos!.dy);
+                                    event.position.dx - _holdStartPos!.dx);
                               }
                             },
                             onPointerUp: (_) {
@@ -1793,6 +2109,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             },
                             child: TextField(
                               controller: _inputController,
+                              contextMenuBuilder: _chineseContextMenu,
                               focusNode: _inputFocus,
                               minLines: 1,
                               maxLines: 4,
@@ -1804,7 +2121,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     : const Color(0xFF101828),
                               ),
                               decoration: InputDecoration(
-                                hintText: '随手记点什么…（输入 @ 定向设备）',
+                                hintText: '输入消息…',
                                 hintStyle: TextStyle(
                                   fontSize: 15,
                                   color: dark
@@ -1838,7 +2155,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           onTap: _toggleRecord,
                           onLongPressStart: (_) => _holdStart(),
                           onLongPressMoveUpdate: (details) =>
-                              _holdMove(details.offsetFromOrigin.dy),
+                              _holdMove(details.offsetFromOrigin.dx),
                           onLongPressEnd: (_) => _holdEnd(),
                           onLongPressCancel: _holdEnd,
                           child: const SizedBox(
@@ -1872,30 +2189,67 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 录音状态胶囊内容（块5 Muse 式）：✕ 取消 + 红点 + 实时波形 + 计时 + 发送
+  /// Muse 式录音区：垃圾桶 / 时长 / 波形 / 停止 / 发送。
+  /// 点停止进入待发送（波形保留、显示待发送），不假装转文字；
+  /// 待发送时垃圾桶删除、发送按钮发出。
   Widget _recordingBar(bool dark) {
     final Color fg = dark ? Colors.white : const Color(0xFF101828);
-    final Color barColor =
-        _holdCancelArmed ? const Color(0xFFDC2626) : fg;
+    final Color barColor = _holdCancelArmed ? const Color(0xFFDC2626) : fg;
+    final int seconds = _recordPending ? _pendingRecordSeconds : _recordSeconds;
     final String timer =
-        '${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}';
+        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    Widget roundBtn({
+      required IconData icon,
+      required VoidCallback? onTap,
+      bool filled = false,
+      Color? iconColor,
+    }) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: filled
+                ? (dark ? Colors.white : Colors.black)
+                : Colors.transparent,
+          ),
+          child: Icon(icon,
+              size: 21,
+              color: iconColor ??
+                  (filled ? (dark ? Colors.black : Colors.white) : fg)),
+        ),
+      );
+    }
+
     return Row(
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _cancelRecord,
-          child: SizedBox(
-            width: 38,
-            height: 40,
-            child: Icon(Icons.close, size: 22, color: fg),
-          ),
+        // 垃圾桶：取消录音 / 删除待发送
+        roundBtn(
+          icon: Icons.delete_outline,
+          iconColor: const Color(0xFFDC2626),
+          onTap: _recordPending ? _cancelPendingRecord : _cancelRecord,
         ),
-        Container(
-          width: 9,
-          height: 9,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: Color(0xFFEF4444),
+        if (!_recordPending) ...[
+          Container(
+            width: 9,
+            height: 9,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(0xFFEF4444),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Text(
+          timer,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: _holdCancelArmed ? const Color(0xFFDC2626) : fg,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
         const SizedBox(width: 10),
@@ -1912,7 +2266,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       height: 4 + level * 26,
                       margin: const EdgeInsets.symmetric(horizontal: 1.1),
                       decoration: BoxDecoration(
-                        color: barColor.withValues(alpha: 0.75),
+                        color: barColor.withValues(
+                            alpha: _recordPending ? 0.45 : 0.75),
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -1921,33 +2276,23 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-        const SizedBox(width: 10),
-        Text(
-          timer,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: _holdCancelArmed ? const Color(0xFFDC2626) : fg,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        if (_recordPending)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Text('待发送',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: dark ? Colors.white60 : const Color(0xFF475467))),
           ),
-        ),
-        const SizedBox(width: 10),
-        // 停止并发送（与主发送按钮同风格）
-        GestureDetector(
-          onTap: _stopAndSendRecord,
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: dark ? Colors.white : Colors.black,
-            ),
-            child: Icon(
-              Icons.arrow_upward,
-              color: dark ? Colors.black : Colors.white,
-              size: 20,
-            ),
-          ),
+        const SizedBox(width: 6),
+        // 停止（录音中）→ 待发送；待发送时该位不再显示
+        if (!_recordPending && !_holdRecording)
+          roundBtn(icon: Icons.stop_circle_outlined, onTap: _stopRecordPending),
+        // 发送
+        roundBtn(
+          icon: Icons.arrow_upward,
+          filled: true,
+          onTap: _recordPending ? _sendPendingRecord : _stopAndSendRecord,
         ),
       ],
     );

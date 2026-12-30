@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../../services/local/app_settings.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_screen.dart';
-import '../qr_scan/scan_screen.dart';
+import '../qr_scan/qr_login_screen.dart';
 
 /// 登录页（第一阶段本地模拟校验：非空即可）
 class LoginScreen extends StatefulWidget {
@@ -64,7 +64,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _scanLogin() async {
     final dynamic result = await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ScanScreen()),
+      MaterialPageRoute(builder: (_) => const QrLoginScreen()),
     );
     if (!mounted) return;
     if (result is String && result.isNotEmpty) {

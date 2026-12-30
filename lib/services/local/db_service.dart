@@ -13,7 +13,7 @@ class DBService {
 
   static Database? _db;
   static const String dbName = 'chat.db';
-  static const int dbVersion = 3;
+  static const int dbVersion = 4;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -60,6 +60,8 @@ class DBService {
             device_id TEXT NOT NULL,
             device_name TEXT NOT NULL,
             device_type TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT '手机',
+            avatar TEXT,
             is_master INTEGER NOT NULL DEFAULT 0,
             is_online INTEGER NOT NULL DEFAULT 0,
             last_active TEXT,
@@ -82,6 +84,26 @@ class DBService {
           } catch (e) {
             AppLogger.warning('迁移 devices.is_online 跳过: $e');
           }
+        }
+        if (oldVersion < 4) {
+          for (final sql in [
+            "ALTER TABLE devices ADD COLUMN category TEXT NOT NULL DEFAULT '手机'",
+            'ALTER TABLE devices ADD COLUMN avatar TEXT',
+          ]) {
+            try { await db.execute(sql); } catch (e) { AppLogger.warning('迁移 devices 列跳过: $e'); }
+          }
+          // 去重：同一 device_id 保留本机(is_master)优先、其次最早一条
+          await db.execute('''
+            DELETE FROM devices WHERE id NOT IN (
+              SELECT id FROM devices d WHERE NOT EXISTS (
+                SELECT 1 FROM devices o WHERE o.device_id = d.device_id
+                AND (o.is_master > d.is_master OR (o.is_master = d.is_master AND o.created_at < d.created_at))
+              )
+            )
+          ''');
+          try {
+            await db.execute('CREATE UNIQUE INDEX idx_devices_device_id ON devices(device_id)');
+          } catch (e) { AppLogger.warning('devices 唯一索引跳过: $e'); }
         }
         // v2 -> v3：files.duration_seconds（语音时长，块5）
         if (oldVersion < 3) {
@@ -167,6 +189,25 @@ class DBService {
   // ---------- 设备 ----------
   Future<void> insertDevice(Device device, {bool ignoreConflict = false}) async {
     final db = await database;
+    final existing = await getDevice(device.deviceId);
+    if (existing != null && existing.id != device.id) {
+      // 同一 device_id 合并：保留已有 id 与本机标记，更新名称/类别/头像等
+      final merged = Device(
+        id: existing.id,
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        deviceType: device.deviceType,
+        category: device.category,
+        avatar: device.avatar ?? existing.avatar,
+        isMaster: existing.isMaster || device.isMaster,
+        isOnline: device.isOnline,
+        lastActive: device.lastActive ?? existing.lastActive,
+        createdAt: existing.createdAt,
+      );
+      await db.update('devices', merged.toMap(),
+          where: 'id = ?', whereArgs: [existing.id]);
+      return;
+    }
     await db.insert(
       'devices',
       device.toMap(),

@@ -257,9 +257,11 @@ class _ToastCapsuleState extends State<_ToastCapsule>
             ),
             if (widget.actionLabel != null) ...[
               const SizedBox(width: 10),
-              // 撤销按钮：同色实心胶囊 + 白字，触摸区至少 36 高
+              // 撤销按钮：红底白字（删除撤销醒目）；其他操作同色实心
               Material(
-                color: p.actionBg,
+                color: widget.actionLabel == '撤销'
+                    ? const Color(0xFFDC2626)
+                    : p.actionBg,
                 borderRadius: BorderRadius.circular(999),
                 child: InkWell(
                   onTap: widget.onAction,

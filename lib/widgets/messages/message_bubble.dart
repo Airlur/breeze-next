@@ -4,6 +4,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:breeze/widgets/common/device_avatar.dart';
+import '../../models/device.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
 import '../common/file_type_icon.dart';
@@ -24,6 +26,12 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onLongPress;
   final void Function(LongPressStartDetails)? onLongPressStart;
   final VoidCallback? onAvatarDoubleTap;
+
+  /// 发送设备（有则头像统一用 DeviceAvatar，无则首字母兜底）
+  final Device? device;
+
+  /// 气泡本体 GlobalKey：主页长按菜单按气泡 RenderBox 对齐底边
+  final GlobalKey? bubbleKey;
   final VoidCallback? onAvatarLongPress;
 
   /// 点图片打开 App 内查看页（块5，含删除撤销由主页接线）；为空时气泡自己打开（无删除）
@@ -43,6 +51,8 @@ class MessageBubble extends StatelessWidget {
     this.onLongPress,
     this.onLongPressStart,
     this.onAvatarDoubleTap,
+    this.device,
+    this.bubbleKey,
     this.onAvatarLongPress,
     this.onOpenImage,
   });
@@ -57,7 +67,9 @@ class MessageBubble extends StatelessWidget {
     final Widget avatar = GestureDetector(
       onDoubleTap: onAvatarDoubleTap,
       onLongPress: onAvatarLongPress,
-      child: Container(
+      child: device != null
+          ? DeviceAvatar(device: device!, size: 40, circle: avatarCircle)
+          : Container(
         width: 40,
         height: 40,
         decoration: BoxDecoration(
@@ -78,6 +90,7 @@ class MessageBubble extends StatelessWidget {
       ),
     );
 
+    final ColorScheme scheme = Theme.of(context).colorScheme;
     final Widget meta = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -85,7 +98,7 @@ class MessageBubble extends StatelessWidget {
           deviceName,
           style: TextStyle(
             fontSize: 12,
-            color: dark ? Colors.white60 : Colors.black54,
+            color: scheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(width: 6),
@@ -93,7 +106,7 @@ class MessageBubble extends StatelessWidget {
           message.formattedTime,
           style: TextStyle(
             fontSize: 11,
-            color: dark ? Colors.white38 : Colors.black38,
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
           ),
         ),
         if (message.isEdited)
@@ -101,18 +114,19 @@ class MessageBubble extends StatelessWidget {
             ' · 已编辑',
             style: TextStyle(
               fontSize: 11,
-              color: dark ? Colors.white38 : Colors.black38,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
             ),
           ),
         if (targetName != null)
           Text(
             ' · → $targetName',
-            style: const TextStyle(fontSize: 11, color: Color(0xFF4A90D9)),
+            style: TextStyle(fontSize: 11, color: scheme.primary),
           ),
       ],
     );
 
     final Widget bubble = GestureDetector(
+      key: bubbleKey,
       onTap: onTap,
       onLongPress: onLongPress,
       onLongPressStart: onLongPressStart,
@@ -131,7 +145,7 @@ class MessageBubble extends StatelessWidget {
 
     return Container(
       color: selected
-          ? const Color(0xFF4A90D9).withValues(alpha: 0.12)
+          ? scheme.primary.withValues(alpha: 0.12)
           : Colors.transparent,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
@@ -144,7 +158,7 @@ class MessageBubble extends StatelessWidget {
               selected
                   ? Icons.check_circle
                   : Icons.radio_button_unchecked_outlined,
-              color: selected ? const Color(0xFF4A90D9) : Colors.grey,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
               size: 22,
             ),
             const SizedBox(width: 8),
@@ -164,17 +178,31 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  /// 气泡底色：自己与他人统一灰底（块1，去掉黑底白字）；
-  /// 玻璃主题下卡片色为半透明，沿用它以保留透光感。
+  /// 气泡白色表面：用 Theme 的 surface（浅色为白）与页面背景拉开层次，
+  /// 深色用 surfaceContainerHigh；玻璃主题 surface 半透明时沿用卡片色透光。
+  /// 不写死灰色，配合主题（子任务 B）调整背景/表面色阶。
   static Color bubbleColor(BuildContext context, bool dark) {
-    final Color? card = Theme.of(context).cardTheme.color;
+    final ThemeData theme = Theme.of(context);
+    final Color? card = theme.cardTheme.color;
     if (card != null && card.a < 0.99) return card;
-    return dark ? const Color(0xFF26262B) : const Color(0xFFEEF0F3);
+    final ColorScheme scheme = theme.colorScheme;
+    return dark ? scheme.surfaceContainerHigh : scheme.surface;
   }
 
-  static Color bubbleBorder(bool dark) => dark
-      ? Colors.white.withValues(alpha: 0.08)
-      : Colors.black.withValues(alpha: 0.04);
+  static Color bubbleBorder(BuildContext context) =>
+      Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.7);
+
+  /// 轻投影让白气泡从背景上浮起来，层次分明
+  static List<BoxShadow> bubbleShadow(BuildContext context, bool dark) => [
+        BoxShadow(
+          color: Theme.of(context)
+              .colorScheme
+              .shadow
+              .withValues(alpha: dark ? 0.35 : 0.08),
+          blurRadius: 10,
+          offset: const Offset(0, 2),
+        ),
+      ];
 
   Widget _content(BuildContext context, bool dark) {
     if (message.isText) {
@@ -182,7 +210,8 @@ class MessageBubble extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
         decoration: BoxDecoration(
           color: bubbleColor(context, dark),
-          border: Border.all(color: bubbleBorder(dark)),
+          border: Border.all(color: bubbleBorder(context)),
+          boxShadow: bubbleShadow(context, dark),
           borderRadius: BorderRadius.only(
             topLeft: Radius.circular(isSelf ? 18 : 6),
             topRight: Radius.circular(isSelf ? 6 : 18),
@@ -192,8 +221,8 @@ class MessageBubble extends StatelessWidget {
         ),
         child: _LinkText(
           text: message.content,
-          color: dark ? Colors.white : const Color(0xFF111111),
-          linkColor: const Color(0xFF4A90D9),
+          color: Theme.of(context).colorScheme.onSurface,
+          linkColor: Theme.of(context).colorScheme.primary,
         ),
       );
     }
@@ -247,7 +276,8 @@ class MessageBubble extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bubbleColor(context, dark),
-        border: Border.all(color: bubbleBorder(dark)),
+        border: Border.all(color: bubbleBorder(context)),
+        boxShadow: bubbleShadow(context, dark),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
@@ -267,8 +297,11 @@ class MessageBubble extends StatelessWidget {
                         fontSize: 14, fontWeight: FontWeight.w500)),
                 if (size.isNotEmpty)
                   Text(size,
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.grey)),
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant)),
               ],
             ),
           ),
@@ -452,9 +485,9 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   @override
   Widget build(BuildContext context) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    // 与文本气泡一致：统一灰底（自己/他人同色，左对齐灰气泡）
+    // 与文本气泡一致：白色表面（Theme surface，自己/他人同色）
     final Color bg = MessageBubble.bubbleColor(context, dark);
-    final Color fg = dark ? Colors.white : const Color(0xFF111111);
+    final Color fg = Theme.of(context).colorScheme.onSurface;
     final int sec = _seconds ?? 6;
     // 气泡宽度随时长伸缩（微信式），封顶避免占满屏
     final double width = (150 + sec * 4).clamp(150, 240).toDouble();
@@ -473,7 +506,8 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: bg,
-          border: Border.all(color: MessageBubble.bubbleBorder(dark)),
+          border: Border.all(color: MessageBubble.bubbleBorder(context)),
+          boxShadow: MessageBubble.bubbleShadow(context, dark),
           borderRadius: BorderRadius.only(
             topLeft: Radius.circular(widget.isSelf ? 18 : 6),
             topRight: Radius.circular(widget.isSelf ? 6 : 18),

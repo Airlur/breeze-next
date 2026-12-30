@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,9 +8,11 @@ import '../../config/theme.dart';
 import 'file_type_icon.dart';
 import 'toast.dart';
 
-/// App 内分享面板（块4）：先展示文件预览卡与 App 内操作
-/// （保存到文件 / 复制路径或内容），选「分享到其他应用」才调系统面板。
-/// 玻璃主题走 GlassSurface 毛玻璃（块3），非玻璃主题实色。
+/// QQ 式分享面板：顶部预览（图片缩略图/文件卡/文字）、常用应用横排
+/// （微信/QQ 等图标占位，点击调系统分享）、其他应用打开、保存、复制。
+/// 兼容现有调用签名，并支持文字 / 文件 / 图片（图片按扩展名识别，
+/// 也可显式传 [imagePath]）。二维码页分享不套娃由 qr_screen 处理，
+/// 本面板只提供 API。
 Future<void> showShareSheet(
   BuildContext context, {
   required String title,
@@ -17,13 +20,19 @@ Future<void> showShareSheet(
   String? fileName,
   String? subtitle,
   String? text,
+  String? imagePath,
 }) async {
-  final bool isFile = filePath != null && filePath.isNotEmpty;
-  final String name = fileName ??
-      (isFile ? filePath.split('/').last : title);
+  final String? effectivePath =
+      (imagePath != null && imagePath.isNotEmpty) ? imagePath : filePath;
+  final bool isFile = effectivePath != null && effectivePath.isNotEmpty;
+  final String name =
+      fileName ?? (isFile ? effectivePath.split('/').last : title);
+  final bool isImage = isFile &&
+      (imagePath != null && imagePath.isNotEmpty ||
+          _isImageName(name));
   String? sizeText;
   if (isFile) {
-    final File f = File(filePath);
+    final File f = File(effectivePath);
     if (f.existsSync()) sizeText = _fmtSize(f.lengthSync());
   }
   final String previewSub = [
@@ -38,6 +47,15 @@ Future<void> showShareSheet(
     isScrollControlled: true,
     builder: (sheetCtx) {
       final bool dark = Theme.of(sheetCtx).brightness == Brightness.dark;
+      final Color subColor =
+          dark ? Colors.white60 : const Color(0xFF667085);
+
+      Future<void> shareViaSystem() async {
+        Navigator.pop(sheetCtx);
+        await _shareToSystem(context,
+            filePath: isFile ? effectivePath : null, text: text);
+      }
+
       return GlassSurface(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
         child: SafeArea(
@@ -66,118 +84,89 @@ Future<void> showShareSheet(
                         fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
-                // 文件/文本预览卡
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: dark
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : Colors.black.withValues(alpha: 0.04),
-                    border: Border.all(
-                      color: dark
-                          ? Colors.white.withValues(alpha: 0.14)
-                          : Colors.black.withValues(alpha: 0.08),
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                // 顶部预览
+                _preview(
+                  dark: dark,
+                  subColor: subColor,
+                  isFile: isFile,
+                  isImage: isImage,
+                  name: name,
+                  path: effectivePath,
+                  text: text,
+                  previewSub: previewSub,
+                ),
+                const SizedBox(height: 16),
+                // 常用应用横排（图标占位，点击调系统分享选目标应用）
+                SizedBox(
+                  height: 78,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
                     children: [
-                      if (isFile)
-                        FileTypeIcon(filename: name, size: 46)
-                      else
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: dark
-                                ? Colors.white.withValues(alpha: 0.12)
-                                : Colors.black.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(13),
-                          ),
-                          child: const Icon(Icons.notes_outlined, size: 23),
-                        ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isFile ? name : (text ?? ''),
-                              maxLines: isFile ? 2 : 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight:
-                                    isFile ? FontWeight.w600 : FontWeight.w400,
-                                height: 1.35,
-                              ),
-                            ),
-                            if (previewSub.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                previewSub,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: dark
-                                      ? Colors.white60
-                                      : const Color(0xFF667085),
-                                ),
-                              ),
-                            ],
-                            if (isFile) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                filePath,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: dark
-                                      ? Colors.white38
-                                      : const Color(0xFF98A2B3),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                      for (final app in _commonApps)
+                        _appItem(app, onTap: shareViaSystem),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                if (isFile)
-                  _action(
-                    sheetCtx,
-                    icon: Icons.save_outlined,
-                    label: '保存到文件',
-                    onTap: () async {
-                      Navigator.pop(sheetCtx);
-                      await _saveToFile(context, filePath, name);
-                    },
-                  ),
+                const SizedBox(height: 8),
+                Divider(
+                    height: 1,
+                    color: dark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08)),
+                const SizedBox(height: 6),
+                // 其他应用打开 / 保存 / 复制
                 _action(
                   sheetCtx,
-                  icon: Icons.content_copy_outlined,
-                  label: isFile ? '复制路径' : '复制内容',
+                  icon: Icons.open_in_new_outlined,
+                  label: '其他应用打开',
+                  onTap: shareViaSystem,
+                ),
+                _action(
+                  sheetCtx,
+                  icon: Icons.save_outlined,
+                  label: '保存',
                   onTap: () async {
                     Navigator.pop(sheetCtx);
-                    await Clipboard.setData(
-                        ClipboardData(text: isFile ? filePath : (text ?? '')));
-                    if (context.mounted) {
-                      Toast.success(context, isFile ? '路径已复制' : '内容已复制');
+                    if (isFile) {
+                      await _saveToFile(context, effectivePath, name);
+                    } else {
+                      await _saveTextToFile(context, text ?? '', title);
                     }
                   },
                 ),
                 _action(
                   sheetCtx,
-                  icon: Icons.share_outlined,
-                  label: '分享到其他应用',
+                  icon: Icons.content_copy_outlined,
+                  label: '复制',
                   onTap: () async {
                     Navigator.pop(sheetCtx);
-                    await _shareToSystem(context,
-                        filePath: isFile ? filePath : null, text: text);
+                    await Clipboard.setData(
+                        ClipboardData(text: isFile ? effectivePath : (text ?? '')));
+                    if (context.mounted) {
+                      Toast.success(context, isFile ? '路径已复制' : '内容已复制');
+                    }
                   },
+                ),
+                const SizedBox(height: 8),
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => Navigator.pop(sheetCtx),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : Colors.black.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Text('取消',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -185,6 +174,157 @@ Future<void> showShareSheet(
         ),
       );
     },
+  );
+}
+
+Widget _preview({
+  required bool dark,
+  required Color subColor,
+  required bool isFile,
+  required bool isImage,
+  required String name,
+  required String? path,
+  required String? text,
+  required String previewSub,
+}) {
+  final BoxDecoration cardDeco = BoxDecoration(
+    color: dark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.04),
+    border: Border.all(
+      color: dark
+          ? Colors.white.withValues(alpha: 0.14)
+          : Colors.black.withValues(alpha: 0.08),
+    ),
+    borderRadius: BorderRadius.circular(18),
+  );
+  // 图片：顶部大图预览 + 名称/大小
+  if (isImage && path != null && File(path).existsSync()) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: cardDeco,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.file(
+              File(path),
+              height: 160,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox(
+                height: 80,
+                child: Icon(Icons.image_outlined, size: 36),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          if (previewSub.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(previewSub, style: TextStyle(fontSize: 13, color: subColor)),
+          ],
+        ],
+      ),
+    );
+  }
+  return Container(
+    padding: const EdgeInsets.all(14),
+    decoration: cardDeco,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isFile)
+          FileTypeIcon(filename: name, size: 46)
+        else
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.black.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.notes_outlined, size: 23),
+          ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isFile ? name : (text ?? ''),
+                maxLines: isFile ? 2 : 4,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: isFile ? FontWeight.w600 : FontWeight.w400,
+                  height: 1.35,
+                ),
+              ),
+              if (previewSub.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(previewSub,
+                    style: TextStyle(fontSize: 13, color: subColor)),
+              ],
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 常用应用占位（无直达 SDK，点击统一调系统分享）
+class _CommonApp {
+  final String label;
+  final IconData icon;
+  final Color color;
+  const _CommonApp(this.label, this.icon, this.color);
+}
+
+const List<_CommonApp> _commonApps = [
+  _CommonApp('微信', Icons.chat_bubble_outline, Color(0xFF07C160)),
+  _CommonApp('朋友圈', Icons.camera_alt_outlined, Color(0xFF07C160)),
+  _CommonApp('QQ', Icons.pets_outlined, Color(0xFF12B7F5)),
+  _CommonApp('QQ空间', Icons.star_outline, Color(0xFFF5A623)),
+  _CommonApp('微博', Icons.public_outlined, Color(0xFFE6162D)),
+  _CommonApp('钉钉', Icons.bolt_outlined, Color(0xFF1677FF)),
+  _CommonApp('更多', Icons.more_horiz, Color(0xFF8A8F98)),
+];
+
+Widget _appItem(_CommonApp app, {required VoidCallback onTap}) {
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: SizedBox(
+      width: 68,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: app.color.withValues(alpha: 0.14),
+              border: Border.all(color: app.color.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(app.icon, size: 26, color: app.color),
+          ),
+          const SizedBox(height: 6),
+          Text(app.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    ),
   );
 }
 
@@ -235,18 +375,45 @@ Widget _action(
   );
 }
 
+bool _isImageName(String name) {
+  final String lower = name.toLowerCase();
+  return lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.gif') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.bmp') ||
+      lower.endsWith('.heic');
+}
+
 /// 保存到文件：系统文件选择器选位置（Android SAF），写入字节
 Future<void> _saveToFile(
     BuildContext context, String filePath, String name) async {
   try {
     final Uint8List bytes = await File(filePath).readAsBytes();
     final String? saved = await FilePicker.platform.saveFile(
-      dialogTitle: '保存到文件',
+      dialogTitle: '保存',
       fileName: name,
       bytes: bytes,
     );
     if (saved == null) return; // 用户取消
-    if (context.mounted) Toast.success(context, '已保存到文件');
+    if (context.mounted) Toast.success(context, '已保存');
+  } catch (e) {
+    if (context.mounted) Toast.error(context, '保存失败：$e');
+  }
+}
+
+/// 文字保存为 .txt
+Future<void> _saveTextToFile(
+    BuildContext context, String text, String title) async {
+  try {
+    final String? saved = await FilePicker.platform.saveFile(
+      dialogTitle: '保存',
+      fileName: '$title.txt',
+      bytes: Uint8List.fromList(utf8.encode(text)),
+    );
+    if (saved == null) return;
+    if (context.mounted) Toast.success(context, '已保存');
   } catch (e) {
     if (context.mounted) Toast.error(context, '保存失败：$e');
   }

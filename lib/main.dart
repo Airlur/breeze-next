@@ -36,33 +36,12 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
-    final AppThemeMode mode = settings.themeMode;
-
-    ThemeData theme;
-    ThemeData darkTheme;
-    ThemeMode themeMode;
-    switch (mode) {
-      case AppThemeMode.light:
-        theme = AppTheme.lightTheme;
-        darkTheme = AppTheme.lightTheme;
-        themeMode = ThemeMode.light;
-      case AppThemeMode.dark:
-        theme = AppTheme.darkTheme;
-        darkTheme = AppTheme.darkTheme;
-        themeMode = ThemeMode.dark;
-      case AppThemeMode.glassLight:
-        theme = AppTheme.glassLightTheme;
-        darkTheme = AppTheme.glassLightTheme;
-        themeMode = ThemeMode.light;
-      case AppThemeMode.glassDark:
-        theme = AppTheme.glassDarkTheme;
-        darkTheme = AppTheme.glassDarkTheme;
-        themeMode = ThemeMode.dark;
-      case AppThemeMode.system:
-        theme = AppTheme.lightTheme;
-        darkTheme = AppTheme.darkTheme;
-        themeMode = ThemeMode.system;
-    }
+    final resolved =
+        AppTheme.resolve(settings.brightnessMode, settings.themeStyle);
+    final ThemeData theme = resolved.light;
+    final ThemeData darkTheme = resolved.dark;
+    final ThemeMode themeMode = resolved.themeMode;
+    final bool isGlass = resolved.isGlass;
 
     return MaterialApp(
       title: 'Breeze',
@@ -72,9 +51,9 @@ class MyApp extends StatelessWidget {
       themeMode: themeMode,
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
-        if (!mode.isGlass) return child;
+        if (!isGlass) return child;
         return GlassBackground(
-          dark: mode == AppThemeMode.glassDark,
+          dark: Theme.of(context).brightness == Brightness.dark,
           child: child,
         );
       },

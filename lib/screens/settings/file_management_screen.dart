@@ -12,7 +12,7 @@ import '../../widgets/common/toast.dart';
 import '../../widgets/messages/image_viewer_screen.dart';
 import '../home/home_controller.dart';
 
-/// 文件管理：搜索、格式图标、删除、存储条（本地真实数据）
+/// 文件管理：文件名一行省略，大小/类型/时间一行，右侧下载/删除并排固定宽。
 class FileManagementScreen extends StatefulWidget {
   const FileManagementScreen({super.key});
 
@@ -73,6 +73,37 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
     await context.read<HomeController>().reload();
     await _load();
     if (mounted) Toast.success(context, '文件已删除');
+  }
+
+  String _fmtTime(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.month}月${t.day}日 ${two(t.hour)}:${two(t.minute)}';
+  }
+
+  Future<void> _open(FileModel f, bool exists) async {
+    if (!exists) {
+      Toast.warning(context, '本地文件不存在');
+      return;
+    }
+    // 图片走 App 内查看页，其余文件系统打开
+    if (f.isImage) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ImageViewerScreen(
+            file: f,
+            // 查看页已二次确认，这里直接删
+            onDelete: () => _delete(f, confirm: false),
+          ),
+        ),
+      );
+      return;
+    }
+    final result = await OpenFilex.open(f.url);
+    if (!mounted) return;
+    if (result.type != ResultType.done) {
+      Toast.error(context, '打开失败：${result.message}');
+    }
   }
 
   @override
@@ -138,66 +169,88 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
                           final bool exists = File(f.url).existsSync();
                           return Card(
                             margin: EdgeInsets.zero,
-                            child: ListTile(
-                              leading: FileTypeIcon(filename: f.filename, size: 42),
-                              title: Text(f.filename,
-                                  maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: Text(
-                                  '${f.formattedSize} · ${FileTypeIcon.labelFor(f.filename)} · ${f.createdAt.month}月${f.createdAt.day}日${exists ? '' : ' · 本地文件缺失'}'),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.share_outlined),
-                                    tooltip: '分享',
-                                    onPressed: () {
-                                      if (!exists) {
-                                        Toast.warning(context, '本地文件不存在');
-                                        return;
-                                      }
-                                      showShareSheet(
-                                        context,
-                                        title: '分享文件',
-                                        filePath: f.url,
-                                        fileName: f.filename,
-                                      );
-                                    },
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline,
-                                        color: Colors.red),
-                                    tooltip: '删除',
-                                    onPressed: () => _delete(f),
-                                  ),
-                                ],
-                              ),
-                              onTap: () async {
-                                if (!exists) {
-                                  Toast.warning(context, '本地文件不存在');
-                                  return;
-                                }
-                                // 图片走 App 内查看页（块5），其余文件系统打开
-                                if (f.isImage) {
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => ImageViewerScreen(
-                                        file: f,
-                                        // 查看页已二次确认，这里直接删
-                                        onDelete: () =>
-                                            _delete(f, confirm: false),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => _open(f, exists),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                                child: Row(
+                                  children: [
+                                    FileTypeIcon(
+                                        filename: f.filename, size: 42),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            f.filename,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w500),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '${f.formattedSize} · ${FileTypeIcon.labelFor(f.filename)} · ${_fmtTime(f.createdAt)}${exists ? '' : ' · 本地文件缺失'}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  );
-                                  return;
-                                }
-                                final result = await OpenFilex.open(f.url);
-                                if (!context.mounted) return;
-                                if (result.type != ResultType.done) {
-                                  Toast.error(
-                                      context, '打开失败：${result.message}');
-                                }
-                              },
+                                    // 下载/删除并排固定宽，文件名再长也不挤压按钮
+                                    SizedBox(
+                                      width: 84,
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(
+                                                Icons.file_download_outlined),
+                                            tooltip: '下载',
+                                            constraints:
+                                                const BoxConstraints.tightFor(
+                                                    width: 40, height: 40),
+                                            padding: EdgeInsets.zero,
+                                            onPressed: () {
+                                              if (!exists) {
+                                                Toast.warning(
+                                                    context, '本地文件不存在');
+                                                return;
+                                              }
+                                              // 本地文件已在本机，下载即保存/分享出去
+                                              showShareSheet(
+                                                context,
+                                                title: '下载文件',
+                                                filePath: f.url,
+                                                fileName: f.filename,
+                                              );
+                                            },
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(
+                                                Icons.delete_outline,
+                                                color: Color(0xFFE5484D)),
+                                            tooltip: '删除',
+                                            constraints:
+                                                const BoxConstraints.tightFor(
+                                                    width: 40, height: 40),
+                                            padding: EdgeInsets.zero,
+                                            onPressed: () => _delete(f),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           );
                         },

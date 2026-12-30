@@ -87,24 +87,27 @@ class StorageService {
       Device(
         id: const Uuid().v4(),
         deviceId: 'sim-windows-pc',
-        deviceName: 'Windows 电脑（模拟）',
+        deviceName: 'Windows 电脑',
         deviceType: 'windows',
+        category: '电脑',
         isOnline: true,
         lastActive: now,
       ),
       Device(
         id: const Uuid().v4(),
         deviceId: 'sim-macbook',
-        deviceName: 'MacBook（模拟）',
+        deviceName: 'MacBook Pro',
         deviceType: 'macos',
+        category: '电脑',
         isOnline: false,
         lastActive: now.subtract(const Duration(hours: 3)),
       ),
       Device(
         id: const Uuid().v4(),
         deviceId: 'sim-tablet',
-        deviceName: '平板（模拟）',
-        deviceType: 'android',
+        deviceName: 'iPad',
+        deviceType: 'tablet',
+        category: '平板',
         isOnline: true,
         lastActive: now.subtract(const Duration(minutes: 12)),
       ),
@@ -130,22 +133,22 @@ class StorageService {
     final List<(String, String, Duration)> seeds = [
       (
         'sim-macbook',
-        '【模拟消息】这条来自 MacBook（模拟），用来看多设备消息排在一起的效果。',
+        '这条来自 MacBook Pro，多设备消息排在一起就是这个效果。',
         const Duration(hours: 3, minutes: 12),
       ),
       (
         'sim-windows-pc',
-        '【模拟消息】Windows 电脑（模拟）发来的：左对齐灰气泡就是其他设备的样子。',
+        'Windows 电脑发来的，左对齐气泡就是其他设备的样子。',
         const Duration(hours: 2, minutes: 5),
       ),
       (
         'sim-tablet',
-        '【模拟消息】平板（模拟）也来一条，真实同步接入后这里会是真设备消息。',
+        'iPad 也来一条，同步接入后这里会是真设备消息。',
         const Duration(minutes: 38),
       ),
       (
         'sim-windows-pc',
-        '【模拟消息】长按我的头像可以 @ 这台模拟设备，双击头像切换发送目标。',
+        '长按我的头像可以 @ 这台设备，双击头像只看这台设备的消息。',
         const Duration(minutes: 9),
       ),
     ];

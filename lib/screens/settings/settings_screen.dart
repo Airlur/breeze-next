@@ -6,6 +6,7 @@ import '../../services/local/app_settings.dart';
 import '../../services/local/data_service.dart';
 import '../../services/local/storage_service.dart';
 import '../../widgets/common/confirm_dialog.dart';
+import '../../widgets/common/device_avatar.dart';
 import '../../widgets/common/export_flow.dart';
 import '../../widgets/common/toast.dart';
 import '../debug/log_screen.dart';
@@ -16,9 +17,9 @@ import 'cloud_storage_screen.dart';
 import 'device_management_screen.dart';
 import 'file_management_screen.dart';
 
-/// 设置页（块4 对原型 v3）：淡灰底白卡分组，黑白灰线性图标盒；
-/// 同名功能全 App 同图标（设备管理/文件管理/导出与三点菜单一致，
-/// 导出/导入为成对上下箭头托盘图标）。
+/// 设置页：顶部只显示本机设备名（与设备管理读同一份设备数据）；
+/// 图标去方形背景，统一深灰线性，危险红、选中蓝；
+/// 主题为明暗 + 风格两个分段开关；通知为消息/文件传输/设备上线三项。
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -28,13 +29,19 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final controller = context.watch<HomeController>();
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
-    final String initial = settings.account.isNotEmpty
-        ? settings.account.substring(0, 1).toUpperCase()
-        : 'B';
     final String host = settings.server
         .replaceFirst(RegExp(r'^https?://'), '')
         .replaceFirst(RegExp(r'/$'), '');
+    // 顶部设备名与设备管理同步：读同一份 controller.devices 里的本机记录，
+    // 设备管理改名后这里立即跟着变；顶部不显示账号与域名。
+    Device? selfDevice;
+    for (final d in controller.devices) {
+      if (d.deviceId == controller.selfDeviceId) selfDevice = d;
+    }
+    final String selfName = selfDevice?.deviceName ??
+        (controller.selfDeviceName.isNotEmpty
+            ? controller.selfDeviceName
+            : '本机');
     // 云端用量（模拟）：按本地文件统计 / 10 GB，与云端存储页一致
     final int cloudUsed =
         controller.fileCache.values.fold(0, (sum, f) => sum + f.size);
@@ -44,37 +51,34 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // 账号卡片（原型 .profile：头像 + 名称 + 账号 · 服务器）
+          // 顶部卡片：只显示设备名
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
-              leading: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: dark ? Colors.white : Colors.black87,
-                  borderRadius:
-                      BorderRadius.circular(settings.avatarCircle ? 26 : 14),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: dark ? Colors.black : Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+              leading: selfDevice != null
+                  ? DeviceAvatar(
+                      device: selfDevice!,
+                      size: 52,
+                      circle: settings.avatarCircle,
+                    )
+                  : Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0F0F3),
+                        borderRadius: BorderRadius.circular(
+                            settings.avatarCircle ? 26 : 14),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.smartphone_outlined,
+                          color: Color(0xFF3A3A3C), size: 26),
+                    ),
               title: Text(
-                settings.account.isEmpty ? '未登录' : settings.account,
-                style: const TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                '${controller.selfDeviceName} · $host',
+                selfName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w600),
               ),
             ),
           ),
@@ -100,7 +104,7 @@ class SettingsScreen extends StatelessWidget {
                     },
                   ),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.dns_outlined,
@@ -119,14 +123,14 @@ class SettingsScreen extends StatelessWidget {
                     },
                   ),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.lock_outline,
                   title: '修改密码',
                   onTap: () => _changePassword(context),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.center_focus_weak,
@@ -151,23 +155,26 @@ class SettingsScreen extends StatelessWidget {
             margin: EdgeInsets.zero,
             child: Column(
               children: [
-                _tile(
+                _segmentRow<AppBrightnessMode>(
                   context,
-                  icon: Icons.palette_outlined,
-                  title: '主题',
-                  trailingText: settings.themeMode.label,
-                  onTap: () => _pickTheme(context, settings),
+                  icon: Icons.brightness_6_outlined,
+                  title: '明暗',
+                  values: AppBrightnessMode.values,
+                  selected: settings.brightnessMode,
+                  labelOf: (v) => v.label,
+                  onChanged: settings.setBrightnessMode,
                 ),
-                const Divider(indent: 62),
-                _switchTile(
+                const Divider(indent: 56),
+                _segmentRow<AppThemeStyle>(
                   context,
-                  icon: Icons.dark_mode_outlined,
-                  title: '跟随系统深色模式',
-                  value: settings.themeMode == AppThemeMode.system,
-                  onChanged: (v) => settings.setThemeMode(
-                      v ? AppThemeMode.system : AppThemeMode.light),
+                  icon: Icons.blur_on_outlined,
+                  title: '风格',
+                  values: AppThemeStyle.values,
+                  selected: settings.themeStyle,
+                  labelOf: (v) => v.label,
+                  onChanged: settings.setThemeStyle,
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.interests_outlined,
@@ -179,31 +186,31 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          _groupTitle('通知频道'),
+          _groupTitle('通知'),
           Card(
             margin: EdgeInsets.zero,
             child: Column(
               children: [
                 _switchTile(
                   context,
-                  icon: Icons.notification_important_outlined,
-                  title: '服务器告警',
+                  icon: Icons.chat_bubble_outline,
+                  title: '消息通知',
                   value: settings.notifyMessage,
                   onChanged: (v) => settings.setNotify('message', v),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _switchTile(
                   context,
-                  icon: Icons.local_offer_outlined,
-                  title: '价格监控',
+                  icon: Icons.swap_horiz,
+                  title: '文件传输',
                   value: settings.notifyFile,
                   onChanged: (v) => settings.setNotify('file', v),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _switchTile(
                   context,
-                  icon: Icons.archive_outlined,
-                  title: '备份结果',
+                  icon: Icons.devices_outlined,
+                  title: '设备上线',
                   value: settings.notifyDevice,
                   onChanged: (v) => settings.setNotify('device', v),
                 ),
@@ -227,21 +234,21 @@ class SettingsScreen extends StatelessWidget {
                         builder: (_) => const CloudStorageScreen()),
                   ),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.file_upload_outlined,
                   title: '导出数据',
                   onTap: () => runExportFlow(context),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.file_download_outlined,
                   title: '导入数据',
                   onTap: () => _import(context, controller),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.devices_outlined,
@@ -253,7 +260,7 @@ class SettingsScreen extends StatelessWidget {
                         builder: (_) => const DeviceManagementScreen()),
                   ),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.folder_outlined,
@@ -287,14 +294,14 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   onTap: () => _clearCache(context),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.history,
                   title: '清除某台设备记录',
                   onTap: () => _pickDeviceToClear(context, controller),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.delete_outline,
@@ -302,7 +309,7 @@ class SettingsScreen extends StatelessWidget {
                   danger: true,
                   onTap: () => _clearCloud(context),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.logout_outlined,
@@ -329,7 +336,7 @@ class SettingsScreen extends StatelessWidget {
                     MaterialPageRoute(builder: (_) => const LogScreen()),
                   ),
                 ),
-                const Divider(indent: 62),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.info_outline,
@@ -354,34 +361,83 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  /// 原型 .sic：34px 圆角盒、灰底灰边、黑白灰线性图标；危险项红色
-  Widget _iconBox(BuildContext context, IconData icon,
-      {bool danger = false}) {
+  /// 设置图标：无方形背景，深灰线性；危险项红色。
+  Widget _icon(BuildContext context, IconData icon, {bool danger = false}) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        color: danger
-            ? _danger.withValues(alpha: 0.10)
-            : (dark
-                ? Colors.white.withValues(alpha: 0.12)
-                : const Color(0xFFF2F2F7)),
-        border: Border.all(
-          color: danger
-              ? _danger.withValues(alpha: 0.35)
-              : (dark
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : const Color(0xFFE5E5EA)),
-        ),
-        borderRadius: BorderRadius.circular(11),
-      ),
+    return SizedBox(
+      width: 24,
       child: Icon(
         icon,
-        size: 19,
+        size: 22,
         color: danger
             ? _danger
-            : (dark ? const Color(0xFFE5E5EA) : const Color(0xFF3A3A3C)),
+            : (dark ? const Color(0xFFD1D1D6) : const Color(0xFF3A3A3C)),
+      ),
+    );
+  }
+
+  /// 分段开关行：左图标+标题，右分段控件，选中蓝底白字。
+  Widget _segmentRow<T>(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required List<T> values,
+    required T selected,
+    required String Function(T) labelOf,
+    required ValueChanged<T> onChanged,
+  }) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      child: Row(
+        children: [
+          _icon(context, icon),
+          const SizedBox(width: 16),
+          Text(title, style: const TextStyle(fontSize: 15)),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : const Color(0xFFEEF0F3),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final v in values)
+                  GestureDetector(
+                    onTap: () => onChanged(v),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: v == selected
+                            ? AppTheme.selectedColor
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        labelOf(v),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: v == selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: v == selected
+                              ? Colors.white
+                              : (dark
+                                  ? const Color(0xFFD1D1D6)
+                                  : const Color(0xFF3A3A3C)),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -397,7 +453,7 @@ class SettingsScreen extends StatelessWidget {
     VoidCallback? onTap,
   }) {
     return ListTile(
-      leading: _iconBox(context, icon, danger: danger),
+      leading: _icon(context, icon, danger: danger),
       title: Text(
         title,
         style: danger
@@ -432,7 +488,7 @@ class SettingsScreen extends StatelessWidget {
     required ValueChanged<bool> onChanged,
   }) {
     return SwitchListTile(
-      secondary: _iconBox(context, icon),
+      secondary: _icon(context, icon),
       title: Text(title),
       value: value,
       onChanged: onChanged,
@@ -446,21 +502,6 @@ class SettingsScreen extends StatelessWidget {
       return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
     }
     return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
-  }
-
-  IconData _deviceIcon(String type) {
-    switch (type) {
-      case 'android':
-        return Icons.phone_android_outlined;
-      case 'ios':
-        return Icons.phone_iphone_outlined;
-      case 'windows':
-        return Icons.laptop_windows_outlined;
-      case 'macos':
-        return Icons.laptop_mac_outlined;
-      default:
-        return Icons.devices_outlined;
-    }
   }
 
   /// 导入：先说明弹窗（原型 importSheet 文案），再选 JSON 文件
@@ -530,7 +571,7 @@ class SettingsScreen extends StatelessWidget {
               ),
               for (final d in controller.devices)
                 ListTile(
-                  leading: _iconBox(context, _deviceIcon(d.deviceType)),
+                  leading: DeviceAvatar(device: d, size: 40),
                   title: Text(d.deviceId == controller.selfDeviceId
                       ? '${d.deviceName}（本机）'
                       : d.deviceName),
@@ -675,51 +716,6 @@ class SettingsScreen extends StatelessWidget {
     newController.dispose();
   }
 
-  Future<void> _pickTheme(BuildContext context, AppSettings settings) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => GlassSurface(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('主题',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-              ),
-              for (final mode in AppThemeMode.values)
-                ListTile(
-                  leading: _iconBox(
-                    context,
-                    mode == AppThemeMode.system
-                        ? Icons.brightness_auto_outlined
-                        : mode.isGlass
-                            ? Icons.blur_on_outlined
-                            : (mode == AppThemeMode.dark
-                                ? Icons.dark_mode_outlined
-                                : Icons.light_mode_outlined),
-                  ),
-                  title: Text(mode.label),
-                  trailing: settings.themeMode == mode
-                      ? const Icon(Icons.check)
-                      : null,
-                  onTap: () {
-                    settings.setThemeMode(mode);
-                    Navigator.pop(ctx);
-                  },
-                ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _pickAvatarShape(
       BuildContext context, AppSettings settings) async {
     await showModalBottomSheet<void>(
@@ -738,20 +734,26 @@ class SettingsScreen extends StatelessWidget {
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ),
               ListTile(
-                leading: _iconBox(context, Icons.crop_square_outlined),
+                leading: _icon(context, Icons.crop_square_outlined),
                 title: const Text('圆角方形'),
                 trailing:
-                    !settings.avatarCircle ? const Icon(Icons.check) : null,
+                    !settings.avatarCircle
+                        ? const Icon(Icons.check,
+                            color: AppTheme.selectedColor)
+                        : null,
                 onTap: () {
                   settings.setAvatarCircle(false);
                   Navigator.pop(ctx);
                 },
               ),
               ListTile(
-                leading: _iconBox(context, Icons.circle_outlined),
+                leading: _icon(context, Icons.circle_outlined),
                 title: const Text('圆形'),
                 trailing:
-                    settings.avatarCircle ? const Icon(Icons.check) : null,
+                    settings.avatarCircle
+                        ? const Icon(Icons.check,
+                            color: AppTheme.selectedColor)
+                        : null,
                 onTap: () {
                   settings.setAvatarCircle(true);
                   Navigator.pop(ctx);
