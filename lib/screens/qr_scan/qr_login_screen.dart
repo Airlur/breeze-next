@@ -1,4 +1,5 @@
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import '../../utils/mlkit_utils.dart';
@@ -29,7 +30,13 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
 
   Future<void> _init() async {
     final ok = await PermissionUtil().requestCameraPermission(context);
-    if (!ok || !mounted) return;
+    if (!mounted) return;
+    if (!ok) {
+      Toast.warning(
+          context, kIsWeb ? 'Web 预览暂不支持扫码登录' : '需要相机权限才能扫码登录');
+      Navigator.of(context).pop();
+      return;
+    }
     final cameras = await availableCameras();
     if (cameras.isEmpty) return;
     final cam = cameras.firstWhere(

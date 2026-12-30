@@ -1,4 +1,6 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
@@ -75,6 +77,16 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
           ? widget.file.filename
               .substring(0, widget.file.filename.lastIndexOf('.'))
           : widget.file.filename;
+      if (kIsWeb) {
+        // Web 无相册，走浏览器下载保存
+        final String? saved = await FilePicker.platform.saveFile(
+          dialogTitle: '保存图片',
+          fileName: widget.file.filename,
+          bytes: bytes,
+        );
+        if (saved != null && mounted) Toast.success(context, '已保存');
+        return;
+      }
       final dynamic result = await ImageGallerySaverPlus.saveImage(
         bytes,
         quality: 100,
@@ -158,8 +170,8 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
                   child: Center(
                     child: Hero(
                       tag: 'image_${widget.file.id}',
-                      child: Image.file(
-                        File(widget.file.url),
+                      child: Image(
+                        image: localImageProvider(widget.file.url),
                         fit: BoxFit.contain,
                         errorBuilder: (_, __, ___) => const Column(
                           mainAxisSize: MainAxisSize.min,
@@ -178,8 +190,12 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
               ),
             ),
           ),
-          // 顶栏：返回 + 文件名
-          AnimatedOpacity(
+          // 顶栏：返回 + 文件名（Positioned 贴顶，SafeArea 避开状态栏）
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: AnimatedOpacity(
             opacity: showChrome ? 1 : 0,
             duration: const Duration(milliseconds: 200),
             child: IgnorePointer(
@@ -216,6 +232,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
                   ),
                 ),
               ),
+            ),
             ),
           ),
           // 底栏：保存 / 分享 / 删除

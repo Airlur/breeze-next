@@ -1,6 +1,8 @@
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../platform/io_shim.dart';
+import '../../platform/web_device.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../utils/logger.dart';
@@ -19,8 +21,7 @@ class StorageService {
   final DBService _db = DBService();
 
   Future<Directory> get filesDir async {
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/files');
+    final dir = Directory('${await appDocumentsPath()}/files');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -51,7 +52,28 @@ class StorageService {
       final deviceId = await getDeviceId();
       final deviceName = await getDeviceName();
       final existing = await _db.getDevice(deviceId);
-      if (existing != null) {
+      if (kIsWeb) {
+        // Web 本机设备：类别 Web，按 UA 识别手机/平板/电脑浏览器 + 浏览器 logo
+        final WebDeviceInfo web = await _webDeviceInfo();
+        final String name =
+            deviceName == '本机设备' ? web.deviceName : deviceName;
+        if (name != deviceName) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_deviceNameKey, name);
+        }
+        await _db.insertDevice(Device(
+          id: existing?.id ?? const Uuid().v4(),
+          deviceId: deviceId,
+          deviceName: name,
+          deviceType: web.deviceType,
+          category: web.category,
+          avatar: _webAvatar(existing?.avatar, web),
+          isMaster: true,
+          isOnline: true,
+          lastActive: DateTime.now(),
+          createdAt: existing?.createdAt,
+        ));
+      } else if (existing != null) {
         await _db.insertDevice(existing.copyWith(
           isOnline: true,
           lastActive: DateTime.now(),
@@ -90,6 +112,7 @@ class StorageService {
         deviceName: 'Windows 电脑',
         deviceType: 'windows',
         category: '电脑',
+        avatar: 'windows',
         isOnline: true,
         lastActive: now,
       ),
@@ -99,6 +122,7 @@ class StorageService {
         deviceName: 'MacBook Pro',
         deviceType: 'macos',
         category: '电脑',
+        avatar: 'macos',
         isOnline: false,
         lastActive: now.subtract(const Duration(hours: 3)),
       ),
@@ -108,6 +132,7 @@ class StorageService {
         deviceName: 'iPad',
         deviceType: 'tablet',
         category: '平板',
+        avatar: 'apple',
         isOnline: true,
         lastActive: now.subtract(const Duration(minutes: 12)),
       ),
@@ -215,7 +240,7 @@ class StorageService {
   Future<int> cacheSize() async {
     int total = 0;
     try {
-      final temp = await getTemporaryDirectory();
+      final temp = Directory(await appTempPath());
       await for (final entity in temp.list(recursive: true)) {
         if (entity is File) {
           try {
@@ -235,7 +260,7 @@ class StorageService {
   Future<int> clearCache() async {
     int freed = 0;
     try {
-      final temp = await getTemporaryDirectory();
+      final temp = Directory(await appTempPath());
       await for (final entity in temp.list()) {
         try {
           if (entity is File) {
@@ -254,7 +279,33 @@ class StorageService {
     return freed;
   }
 
+  /// Web UA 识别（device_info_plus 提供 UA 与触摸点数）。
+  Future<WebDeviceInfo> _webDeviceInfo() async {
+    try {
+      final info = await DeviceInfoPlugin().webBrowserInfo;
+      return parseWebUserAgent(info.userAgent,
+          maxTouchPoints: info.maxTouchPoints ?? 0);
+    } catch (e) {
+      AppLogger.error('获取 Web 设备信息失败', e);
+      return parseWebUserAgent(null);
+    }
+  }
+
+  /// Web 头像：用户自选的浏览器 logo / 自定义图片保留，其余用当前浏览器 logo。
+  String _webAvatar(String? existing, WebDeviceInfo web) {
+    const Set<String> browsers = {
+      'chrome', 'safari', 'edge', 'firefox', 'opera', 'brave'
+    };
+    if (existing != null &&
+        existing.isNotEmpty &&
+        (browsers.contains(existing) || existing.contains('/'))) {
+      return existing;
+    }
+    return web.browserKey;
+  }
+
   Future<String> _generateDeviceId() async {
+    if (kIsWeb) return 'web_${const Uuid().v4()}';
     try {
       final deviceInfo = DeviceInfoPlugin();
       if (Platform.isAndroid) {
@@ -273,6 +324,7 @@ class StorageService {
   }
 
   Future<String> _generateDeviceName() async {
+    if (kIsWeb) return (await _webDeviceInfo()).deviceName;
     try {
       final deviceInfo = DeviceInfoPlugin();
       if (Platform.isAndroid) {

@@ -1,4 +1,6 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
+import '../../config/app_route.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
@@ -89,7 +91,7 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
     if (f.isImage) {
       await Navigator.push(
         context,
-        MaterialPageRoute(
+        AppPageRoute(
           builder: (_) => ImageViewerScreen(
             file: f,
             // 查看页已二次确认，这里直接删
@@ -97,6 +99,10 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
           ),
         ),
       );
+      return;
+    }
+    if (kIsWeb) {
+      await showShareSheet(context, title: f.filename, filePath: f.url);
       return;
     }
     final result = await OpenFilex.open(f.url);
@@ -173,7 +179,8 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
                               borderRadius: BorderRadius.circular(16),
                               onTap: () => _open(f, exists),
                               child: Padding(
-                                padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 10, 4, 10),
                                 child: Row(
                                   children: [
                                     FileTypeIcon(

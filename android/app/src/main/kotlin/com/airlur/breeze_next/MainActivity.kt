@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val shortcutChannelName = "breeze/shortcuts"
+    private val appChannelName = "breeze/app"
     private var shortcutChannel: MethodChannel? = null
     private var pendingShortcut: String? = null
 
@@ -31,6 +32,16 @@ class MainActivity : FlutterActivity() {
 
                     else -> result.notImplemented()
                 }
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            appChannelName
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                // 返回键退后台保活：不销毁 Activity
+                "moveTaskToBack" -> result.success(moveTaskToBack(true))
+                else -> result.notImplemented()
             }
         }
     }

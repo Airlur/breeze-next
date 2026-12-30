@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
+import '../../platform/io_shim.dart';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -116,7 +116,8 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
   static const Color _accent = Color(0xFF3390EC); // TG 蓝
   static const int _pageSize = 60;
 
-  _Cat _cat = _Cat.album;
+  // Web 无相册读取（photo_manager 不支持），默认停在文件分类
+  _Cat _cat = kIsWeb ? _Cat.files : _Cat.album;
   PermissionState? _perm;
   bool _permLoading = true;
   bool _sending = false;
@@ -165,6 +166,17 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
   }
 
   Future<void> _requestPermission() async {
+    if (kIsWeb) {
+      // photo_manager 无 Web 实现：相册/视频/音频分类显示无权限说明，
+      // 文件分类走浏览器文件选择，功能不中断
+      if (mounted) {
+        setState(() {
+          _perm = PermissionState.denied;
+          _permLoading = false;
+        });
+      }
+      return;
+    }
     try {
       final PermissionState state =
           await PhotoManager.requestPermissionExtend();
@@ -286,20 +298,27 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
       final FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.any,
         allowMultiple: true,
+        withData: kIsWeb, // Web 无本地路径，靠字节落内存文件系统
       );
       if (result == null || !mounted) return;
-      setState(() {
-        for (final PlatformFile f in result.files) {
-          final String? path = f.path;
-          if (path == null) continue;
-          _selected['file:$path'] = _Sel(
-            key: 'file:$path',
-            name: f.name,
-            path: path,
-            fromPicker: true,
-          );
+      final Map<String, _Sel> picked = {};
+      for (final PlatformFile f in result.files) {
+        String? path = f.path;
+        if (path == null && f.bytes != null) {
+          path =
+              '${await appDocumentsPath()}/picked/${DateTime.now().millisecondsSinceEpoch}_${f.name}';
+          await File(path).writeAsBytes(f.bytes!);
         }
-      });
+        if (path == null) continue;
+        picked['file:$path'] = _Sel(
+          key: 'file:$path',
+          name: f.name,
+          path: path,
+          fromPicker: true,
+        );
+      }
+      if (!mounted) return;
+      setState(() => _selected.addAll(picked));
     } catch (e) {
       if (mounted) Toast.error(context, '选择文件失败：$e');
     }
@@ -312,7 +331,7 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
     for (final _Sel sel in _selected.values) {
       String? path = sel.path;
       if (path == null && sel.asset != null) {
-        final File? file = await sel.asset!.file;
+        final file = await sel.asset!.file; // photo_manager 的 dart:io File
         path = file?.path;
       }
       if (path != null && File(path).existsSync()) {

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../config/app_route.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../models/device.dart';
@@ -8,18 +10,20 @@ import '../../services/local/storage_service.dart';
 import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/device_avatar.dart';
 import '../../widgets/common/export_flow.dart';
+import '../../widgets/common/sliding_segmented.dart';
 import '../../widgets/common/toast.dart';
 import '../debug/log_screen.dart';
 import '../home/home_controller.dart';
 import '../login/login_screen.dart';
-import '../qr_scan/scan_screen.dart';
+import '../qr_scan/qr_login_screen.dart';
 import 'cloud_storage_screen.dart';
 import 'device_management_screen.dart';
 import 'file_management_screen.dart';
 
-/// 设置页：顶部只显示本机设备名（与设备管理读同一份设备数据）；
-/// 图标去方形背景，统一深灰线性，危险红、选中蓝；
-/// 主题为明暗 + 风格两个分段开关；通知为消息/文件传输/设备上线三项。
+/// 设置页：顶部为账号头像 + 账号名，副标题只显示本机设备名
+/// （与设备管理读同一份设备数据）；图标去方形背景，统一深灰线性，
+/// 危险红、选中蓝；主题为明暗 + 风格两个分段开关；
+/// 通知为消息/文件传输/设备上线三项。
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -29,11 +33,15 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final controller = context.watch<HomeController>();
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final String initial = settings.account.isNotEmpty
+        ? settings.account.substring(0, 1).toUpperCase()
+        : 'B';
     final String host = settings.server
         .replaceFirst(RegExp(r'^https?://'), '')
         .replaceFirst(RegExp(r'/$'), '');
     // 顶部设备名与设备管理同步：读同一份 controller.devices 里的本机记录，
-    // 设备管理改名后这里立即跟着变；顶部不显示账号与域名。
+    // 设备管理改名后副标题立即跟着变；副标题只显示设备名，不带域名。
     Device? selfDevice;
     for (final d in controller.devices) {
       if (d.deviceId == controller.selfDeviceId) selfDevice = d;
@@ -51,34 +59,45 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // 顶部卡片：只显示设备名
+          // 顶部卡片：账号头像 + 账号名，副标题只显示本机设备名
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
-              leading: selfDevice != null
-                  ? DeviceAvatar(
-                      device: selfDevice!,
-                      size: 52,
-                      circle: settings.avatarCircle,
-                    )
-                  : Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0F0F3),
-                        borderRadius: BorderRadius.circular(
-                            settings.avatarCircle ? 26 : 14),
-                      ),
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.smartphone_outlined,
-                          color: Color(0xFF3A3A3C), size: 26),
+              leading: Hero(
+                tag: accountAvatarHeroTag,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: dark ? Colors.white : Colors.black87,
+                      borderRadius: BorderRadius.circular(
+                          settings.avatarCircle ? 26 : 14),
                     ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      initial,
+                      style: TextStyle(
+                        color: dark ? Colors.black : Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               title: Text(
+                settings.account.isEmpty ? '未登录' : settings.account,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
                 selfName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w600),
               ),
             ),
           ),
@@ -138,7 +157,7 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () async {
                     final dynamic result = await Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const ScanScreen()),
+                      AppPageRoute(builder: (_) => const QrLoginScreen()),
                     );
                     if (!context.mounted) return;
                     if (result is String && result.isNotEmpty) {
@@ -225,13 +244,12 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 _tile(
                   context,
-                  icon: Icons.storage_outlined,
+                  icon: Icons.cloud_outlined,
                   title: '云端存储',
                   trailingText: '${_fmt(cloudUsed)} / 10 GB',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                        builder: (_) => const CloudStorageScreen()),
+                    AppPageRoute(builder: (_) => const CloudStorageScreen()),
                   ),
                 ),
                 const Divider(indent: 56),
@@ -256,7 +274,7 @@ class SettingsScreen extends StatelessWidget {
                   trailingText: '${controller.devices.length} 台',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    AppPageRoute(
                         builder: (_) => const DeviceManagementScreen()),
                   ),
                 ),
@@ -267,8 +285,7 @@ class SettingsScreen extends StatelessWidget {
                   title: '文件管理',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(
-                        builder: (_) => const FileManagementScreen()),
+                    AppPageRoute(builder: (_) => const FileManagementScreen()),
                   ),
                 ),
               ],
@@ -288,8 +305,7 @@ class SettingsScreen extends StatelessWidget {
                     future: StorageService().cacheSize(),
                     builder: (ctx, snap) => Text(
                       snap.hasData ? _fmt(snap.data!) : '',
-                      style:
-                          const TextStyle(color: Colors.grey, fontSize: 13),
+                      style: const TextStyle(color: Colors.grey, fontSize: 13),
                     ),
                   ),
                   onTap: () => _clearCache(context),
@@ -333,16 +349,22 @@ class SettingsScreen extends StatelessWidget {
                   title: '调试日志',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const LogScreen()),
+                    AppPageRoute(builder: (_) => const LogScreen()),
                   ),
                 ),
                 const Divider(indent: 56),
-                _tile(
-                  context,
-                  icon: Icons.info_outline,
-                  title: '版本',
-                  trailingText: '0.1.0-beta.1',
-                  showChevron: false,
+                FutureBuilder<PackageInfo>(
+                  future: PackageInfo.fromPlatform(),
+                  builder: (context, snap) => _tile(
+                    context,
+                    icon: Icons.info_outline,
+                    title: '版本',
+                    trailingText:
+                        (snap.hasData && snap.data!.version.isNotEmpty)
+                            ? snap.data!.version
+                            : '—',
+                    showChevron: false,
+                  ),
                 ),
               ],
             ),
@@ -356,8 +378,8 @@ class SettingsScreen extends StatelessWidget {
   Widget _groupTitle(String text) {
     return Padding(
       padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Text(text,
-          style: const TextStyle(fontSize: 13, color: Colors.grey)),
+      child:
+          Text(text, style: const TextStyle(fontSize: 13, color: Colors.grey)),
     );
   }
 
@@ -386,7 +408,6 @@ class SettingsScreen extends StatelessWidget {
     required String Function(T) labelOf,
     required ValueChanged<T> onChanged,
   }) {
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
       child: Row(
@@ -395,47 +416,12 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(width: 16),
           Text(title, style: const TextStyle(fontSize: 15)),
           const Spacer(),
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.10)
-                  : const Color(0xFFEEF0F3),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final v in values)
-                  GestureDetector(
-                    onTap: () => onChanged(v),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: v == selected
-                            ? AppTheme.selectedColor
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        labelOf(v),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: v == selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: v == selected
-                              ? Colors.white
-                              : (dark
-                                  ? const Color(0xFFD1D1D6)
-                                  : const Color(0xFF3A3A3C)),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          // 选中 pill 滑动动画（260ms），见 SlidingSegmented
+          SlidingSegmented<T>(
+            values: values,
+            selected: selected,
+            labelOf: labelOf,
+            onChanged: onChanged,
           ),
         ],
       ),
@@ -472,8 +458,7 @@ class SettingsScreen extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: Colors.grey, fontSize: 13)),
             ),
-          if (showChevron)
-            const Icon(Icons.chevron_right, color: Colors.grey),
+          if (showChevron) const Icon(Icons.chevron_right, color: Colors.grey),
         ],
       ),
       onTap: onTap,
@@ -504,19 +489,18 @@ class SettingsScreen extends StatelessWidget {
     return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
-  /// 导入：先说明弹窗（原型 importSheet 文案），再选 JSON 文件
-  Future<void> _import(
-      BuildContext context, HomeController controller) async {
+  /// 导入：先说明弹窗，再选 ZIP 备份文件（旧版 JSON 不兼容）
+  Future<void> _import(BuildContext context, HomeController controller) async {
     final bool ok = await showConfirmDialog(
       context,
       title: '导入数据',
-      content: '选择 Breeze 导出的 JSON 文件，消息将追加到当前列表，不会覆盖已有数据。',
-      confirmText: '选择 JSON 文件',
+      content: '选择 Breeze 导出的 ZIP 备份文件，消息与文件本体将追加恢复，不会覆盖已有数据。旧版 JSON 备份已不兼容。',
+      confirmText: '选择 ZIP 文件',
       danger: false,
     );
     if (!ok || !context.mounted) return;
     try {
-      final int count = await DataService().importJson();
+      final int count = await DataService().importBackup();
       if (!context.mounted) return;
       if (count < 0) return;
       await controller.reload();
@@ -577,8 +561,7 @@ class SettingsScreen extends StatelessWidget {
                       : d.deviceName),
                   subtitle: Text(
                       '${d.isOnline ? '在线' : '离线'} · ${_recordCount(controller, d)} 条记录'),
-                  trailing:
-                      const Icon(Icons.chevron_right, color: Colors.grey),
+                  trailing: const Icon(Icons.chevron_right, color: Colors.grey),
                   onTap: () => Navigator.pop(ctx, d),
                 ),
               const SizedBox(height: 12),
@@ -622,7 +605,7 @@ class SettingsScreen extends StatelessWidget {
     if (!context.mounted) return;
     Navigator.pushAndRemoveUntil(
       context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      AppPageRoute(builder: (_) => const LoginScreen()),
       (route) => false,
     );
   }
@@ -736,11 +719,9 @@ class SettingsScreen extends StatelessWidget {
               ListTile(
                 leading: _icon(context, Icons.crop_square_outlined),
                 title: const Text('圆角方形'),
-                trailing:
-                    !settings.avatarCircle
-                        ? const Icon(Icons.check,
-                            color: AppTheme.selectedColor)
-                        : null,
+                trailing: !settings.avatarCircle
+                    ? const Icon(Icons.check, color: AppTheme.selectedColor)
+                    : null,
                 onTap: () {
                   settings.setAvatarCircle(false);
                   Navigator.pop(ctx);
@@ -749,11 +730,9 @@ class SettingsScreen extends StatelessWidget {
               ListTile(
                 leading: _icon(context, Icons.circle_outlined),
                 title: const Text('圆形'),
-                trailing:
-                    settings.avatarCircle
-                        ? const Icon(Icons.check,
-                            color: AppTheme.selectedColor)
-                        : null,
+                trailing: settings.avatarCircle
+                    ? const Icon(Icons.check, color: AppTheme.selectedColor)
+                    : null,
                 onTap: () {
                   settings.setAvatarCircle(true);
                   Navigator.pop(ctx);

@@ -1,15 +1,21 @@
 import 'dart:convert';
-import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+
 import '../../config/theme.dart';
+import '../../platform/io_shim.dart';
+import '../../services/local/order_prefs.dart';
+import 'device_avatar.dart';
 import 'file_type_icon.dart';
 import 'toast.dart';
 
-/// QQ 式分享面板：顶部预览（图片缩略图/文件卡/文字）、常用应用横排
-/// （微信/QQ 等图标占位，点击调系统分享）、其他应用打开、保存、复制。
+/// QQ 式分享面板：顶部预览（图片缩略图/文件卡/文字）、应用横排
+/// （微信/QQ/微博/X/抖音/小红书/B站/钉钉/飞书/Telegram 真 logo，
+/// 长按拖拽排序并保存，点击调系统分享）、其他应用打开、保存、复制。
 /// 兼容现有调用签名，并支持文字 / 文件 / 图片（图片按扩展名识别，
 /// 也可显式传 [imagePath]）。二维码页分享不套娃由 qr_screen 处理，
 /// 本面板只提供 API。
@@ -96,17 +102,8 @@ Future<void> showShareSheet(
                   previewSub: previewSub,
                 ),
                 const SizedBox(height: 16),
-                // 常用应用横排（图标占位，点击调系统分享选目标应用）
-                SizedBox(
-                  height: 78,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (final app in _commonApps)
-                        _appItem(app, onTap: shareViaSystem),
-                    ],
-                  ),
-                ),
+                // 应用横排：真 logo，长按拖拽排序（顺序持久化），点击调系统分享
+                _ShareAppRow(onTapApp: shareViaSystem),
                 const SizedBox(height: 8),
                 Divider(
                     height: 1,
@@ -208,8 +205,8 @@ Widget _preview({
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: Image.file(
-              File(path),
+            child: Image(
+              image: localImageProvider(path),
               height: 160,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => const SizedBox(
@@ -280,25 +277,112 @@ Widget _preview({
   );
 }
 
-/// 常用应用占位（无直达 SDK，点击统一调系统分享）
-class _CommonApp {
+/// 分享应用：key 同时是 logo 资源名（assets/logos/<key>.svg，
+/// Simple Icons 开源图标，抖音/钉钉/飞书为自备 SVG）与排序持久化 key。
+class _ShareApp {
+  final String key;
   final String label;
-  final IconData icon;
   final Color color;
-  const _CommonApp(this.label, this.icon, this.color);
+  const _ShareApp(this.key, this.label, this.color);
 }
 
-const List<_CommonApp> _commonApps = [
-  _CommonApp('微信', Icons.chat_bubble_outline, Color(0xFF07C160)),
-  _CommonApp('朋友圈', Icons.camera_alt_outlined, Color(0xFF07C160)),
-  _CommonApp('QQ', Icons.pets_outlined, Color(0xFF12B7F5)),
-  _CommonApp('QQ空间', Icons.star_outline, Color(0xFFF5A623)),
-  _CommonApp('微博', Icons.public_outlined, Color(0xFFE6162D)),
-  _CommonApp('钉钉', Icons.bolt_outlined, Color(0xFF1677FF)),
-  _CommonApp('更多', Icons.more_horiz, Color(0xFF8A8F98)),
+const List<_ShareApp> _shareApps = [
+  _ShareApp('wechat', '微信', Color(0xFF07C160)),
+  _ShareApp('qq', 'QQ', Color(0xFF12B7F5)),
+  _ShareApp('weibo', '微博', Color(0xFFE6162D)),
+  _ShareApp('x', 'X', Color(0xFF000000)),
+  _ShareApp('douyin', '抖音', Color(0xFF161823)),
+  _ShareApp('xiaohongshu', '小红书', Color(0xFFFF2442)),
+  _ShareApp('bilibili', 'B站', Color(0xFF00A1D6)),
+  _ShareApp('dingtalk', '钉钉', Color(0xFF0089FF)),
+  _ShareApp('feishu', '飞书', Color(0xFF3370FF)),
+  _ShareApp('telegram', 'Telegram', Color(0xFF26A5E4)),
 ];
 
-Widget _appItem(_CommonApp app, {required VoidCallback onTap}) {
+const String _shareOrderKey = 'share_app_order';
+
+/// 应用横排：长按拖拽排序（ReorderableListView 自带让位动画），
+/// 顺序存 SharedPreferences，下次打开保持。
+class _ShareAppRow extends StatefulWidget {
+  final VoidCallback onTapApp;
+  const _ShareAppRow({required this.onTapApp});
+
+  @override
+  State<_ShareAppRow> createState() => _ShareAppRowState();
+}
+
+class _ShareAppRowState extends State<_ShareAppRow> {
+  List<_ShareApp> _apps = _shareApps;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrder();
+  }
+
+  Future<void> _loadOrder() async {
+    final List<String> order = await OrderPrefs.load(
+        _shareOrderKey, [for (final a in _shareApps) a.key]);
+    if (!mounted) return;
+    setState(() {
+      _apps = [
+        for (final String key in order)
+          _shareApps.firstWhere((a) => a.key == key),
+      ];
+    });
+  }
+
+  void _onReorder(int oldIndex, int newIndex) {
+    setState(() {
+      if (newIndex > oldIndex) newIndex--;
+      final _ShareApp app = _apps.removeAt(oldIndex);
+      _apps.insert(newIndex, app);
+    });
+    OrderPrefs.save(_shareOrderKey, [for (final a in _apps) a.key]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 78,
+      child: ReorderableListView.builder(
+        scrollDirection: Axis.horizontal,
+        buildDefaultDragHandles: false,
+        itemCount: _apps.length,
+        onReorder: _onReorder,
+        // 拖起时放大+阴影，让位动画由 ReorderableListView 平滑完成
+        proxyDecorator: (child, index, animation) {
+          return AnimatedBuilder(
+            animation: animation,
+            builder: (_, Widget? child) {
+              final double t = Curves.easeOut.transform(animation.value);
+              return Transform.scale(
+                scale: 1 + 0.08 * t,
+                child: Material(
+                  type: MaterialType.transparency,
+                  elevation: 8 * t,
+                  borderRadius: BorderRadius.circular(16),
+                  child: child,
+                ),
+              );
+            },
+            child: child,
+          );
+        },
+        itemBuilder: (context, index) {
+          final _ShareApp app = _apps[index];
+          return ReorderableDelayedDragStartListener(
+            key: ValueKey<String>(app.key),
+            index: index,
+            child: _appItem(app, onTap: widget.onTapApp),
+          );
+        },
+      ),
+    );
+  }
+}
+
+Widget _appItem(_ShareApp app, {required VoidCallback onTap}) {
   return GestureDetector(
     behavior: HitTestBehavior.opaque,
     onTap: onTap,
@@ -311,11 +395,11 @@ Widget _appItem(_CommonApp app, {required VoidCallback onTap}) {
             width: 52,
             height: 52,
             decoration: BoxDecoration(
-              color: app.color.withValues(alpha: 0.14),
-              border: Border.all(color: app.color.withValues(alpha: 0.35)),
+              color: app.color.withValues(alpha: 0.12),
+              border: Border.all(color: app.color.withValues(alpha: 0.30)),
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(app.icon, size: 26, color: app.color),
+            child: Center(child: LogoSvg(logoKey: app.key, size: 30)),
           ),
           const SizedBox(height: 6),
           Text(app.label,
@@ -425,11 +509,17 @@ Future<void> _shareToSystem(
   String? text,
 }) async {
   try {
-    await SharePlus.instance.share(
-      filePath != null
-          ? ShareParams(files: [XFile(filePath)])
-          : ShareParams(text: text ?? ''),
-    );
+    if (filePath == null) {
+      await SharePlus.instance.share(ShareParams(text: text ?? ''));
+    } else if (kIsWeb) {
+      // Web 本体在内存文件系统，按字节分享（浏览器分享/下载降级）
+      final Uint8List bytes = await File(filePath).readAsBytes();
+      await SharePlus.instance.share(ShareParams(files: [
+        XFile.fromData(bytes, name: filePath.split('/').last),
+      ]));
+    } else {
+      await SharePlus.instance.share(ShareParams(files: [XFile(filePath)]));
+    }
   } catch (e) {
     if (context.mounted) Toast.error(context, '分享失败：$e');
   }

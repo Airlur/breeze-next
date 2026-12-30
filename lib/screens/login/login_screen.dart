@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../config/app_route.dart';
 import 'package:provider/provider.dart';
 import '../../services/local/app_settings.dart';
+import '../../widgets/common/press_scale.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_screen.dart';
 import '../qr_scan/qr_login_screen.dart';
@@ -25,9 +27,8 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     final settings = context.read<AppSettings>();
     _serverController = TextEditingController(
-      text: settings.server.isEmpty
-          ? AppSettings.defaultServer
-          : settings.server,
+      text:
+          settings.server.isEmpty ? AppSettings.defaultServer : settings.server,
     );
     _accountController = TextEditingController(text: settings.account);
   }
@@ -57,14 +58,14 @@ class _LoginScreenState extends State<LoginScreen> {
     Toast.success(context, '登录成功（本地模拟）');
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      AppPageRoute(builder: (_) => const HomeScreen()),
     );
   }
 
   Future<void> _scanLogin() async {
     final dynamic result = await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const QrLoginScreen()),
+      AppPageRoute(builder: (_) => const QrLoginScreen()),
     );
     if (!mounted) return;
     if (result is String && result.isNotEmpty) {
@@ -150,33 +151,37 @@ class _LoginScreenState extends State<LoginScreen> {
                     onSubmitted: (_) => _login(),
                   ),
                   const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _busy ? null : _login,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: dark ? Colors.white : Colors.black,
-                      foregroundColor: dark ? Colors.black : Colors.white,
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                  PressScale(
+                    child: FilledButton(
+                      onPressed: _busy ? null : _login,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: dark ? Colors.white : Colors.black,
+                        foregroundColor: dark ? Colors.black : Colors.white,
+                        minimumSize: const Size.fromHeight(52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
+                      child: _busy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('登录', style: TextStyle(fontSize: 16)),
                     ),
-                    child: _busy
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('登录', style: TextStyle(fontSize: 16)),
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: _scanLogin,
-                    icon: const Icon(Icons.center_focus_weak),
-                    label: const Text('扫码登录'),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                  PressScale(
+                    child: OutlinedButton.icon(
+                      onPressed: _scanLogin,
+                      icon: const Icon(Icons.center_focus_weak),
+                      label: const Text('扫码登录'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
                     ),
                   ),

@@ -46,3 +46,7 @@ app.*.map.json
 *.jks
 breeze.jks
 key.properties
+
+**/GeneratedPluginRegistrant.*
+android/local.properties
+pubspec.lock

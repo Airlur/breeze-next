@@ -1,6 +1,11 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
+import 'app_route.dart';
+
+/// 账号头像 Hero 标签：主页顶栏头像 ↔ 设置页顶部头像共用（第三轮动画）。
+const String accountAvatarHeroTag = 'account-avatar';
+
 /// 明暗偏好（第二轮：与风格拆成两个独立开关，可任意组合）。
 enum AppBrightnessMode { system, light, dark }
 
@@ -141,8 +146,7 @@ class AppBubbleColors extends ThemeExtension<AppBubbleColors> {
   });
 
   static AppBubbleColors of(BuildContext context) {
-    final AppBubbleColors? ext =
-        Theme.of(context).extension<AppBubbleColors>();
+    final AppBubbleColors? ext = Theme.of(context).extension<AppBubbleColors>();
     if (ext != null) return ext;
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     return dark
@@ -293,6 +297,17 @@ class AppTheme {
         : (dark ? const Color(0xFF2C2C2E) : Colors.white);
     return ThemeData(
       useMaterial3: true,
+      // 统一转场兜底：与 AppPageRoute 同款右滑淡入（页面跳转应走 AppPageRoute 拿 350ms）
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: AppPageTransitionsBuilder(),
+          TargetPlatform.iOS: AppPageTransitionsBuilder(),
+          TargetPlatform.macOS: AppPageTransitionsBuilder(),
+          TargetPlatform.windows: AppPageTransitionsBuilder(),
+          TargetPlatform.linux: AppPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: AppPageTransitionsBuilder(),
+        },
+      ),
       brightness: brightness,
       colorScheme: scheme,
       extensions: [
@@ -318,8 +333,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius:
-              const BorderRadius.vertical(top: Radius.circular(30)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
           side: popoverSide,
         ),
       ),
@@ -369,12 +383,9 @@ class AppTheme {
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return selectedColor;
-          return dark
-              ? const Color(0xFF48484A)
-              : const Color(0xFFE3E5EA);
+          return dark ? const Color(0xFF48484A) : const Color(0xFFE3E5EA);
         }),
-        trackOutlineColor:
-            const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
@@ -384,9 +395,7 @@ class AppTheme {
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) return Colors.white;
-            return dark
-                ? const Color(0xFFD1D1D6)
-                : const Color(0xFF3A3A3C);
+            return dark ? const Color(0xFFD1D1D6) : const Color(0xFF3A3A3C);
           }),
           side: WidgetStatePropertyAll(
             BorderSide(
@@ -403,17 +412,11 @@ class AppTheme {
         hintStyle: TextStyle(
           color: dark ? const Color(0xFF8E8E93) : const Color(0xFFAEAEB2),
         ),
+        // 全局不加边框：输入胶囊/搜索框已有外层容器边框，
+        // 这里再加 enabled/focused 边框会形成嵌套双框（恢复 beta.1 无边框）。
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: surfaceBorder),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: surfaceBorder),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: selectedColor, width: 1.4),
+          borderSide: BorderSide.none,
         ),
       ),
     );
@@ -422,64 +425,98 @@ class AppTheme {
 
 /// 玻璃背景：清透降饱和蓝灰渐变 + 同色系低饱和光晕，配合模糊。
 /// 第二轮降饱和：光晕透明度与色度都压低，背景只提供透光感不抢气泡。
+/// 第三轮主题渐变：常驻挂载，[visible] 控制 300ms 淡入淡出，
+/// 明暗切换时渐变/光晕颜色 300ms 插值，与 MaterialApp 的
+/// themeAnimationDuration（300ms）同步，切主题不再硬跳。
 class GlassBackground extends StatelessWidget {
   final bool dark;
   final Widget child;
-  const GlassBackground({super.key, required this.dark, required this.child});
+
+  /// 是否液态玻璃风格；经典风格时背景层淡出（child 不重建、状态不丢）
+  final bool visible;
+  const GlassBackground({
+    super.key,
+    required this.dark,
+    required this.child,
+    this.visible = true,
+  });
+
+  static const Duration _fade = Duration(milliseconds: 300);
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
         Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: dark
-                    ? const [
-                        Color(0xFF10151F),
-                        Color(0xFF18202E),
-                        Color(0xFF0D1119),
-                      ]
-                    : const [
-                        Color(0xFFE3EAF3),
-                        Color(0xFFEDF1F7),
-                        Color(0xFFDCE5F0),
-                      ],
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: _fade,
+              curve: Curves.easeInOut,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: AnimatedContainer(
+                      duration: _fade,
+                      curve: Curves.easeInOut,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: dark
+                              ? const [
+                                  Color(0xFF10151F),
+                                  Color(0xFF18202E),
+                                  Color(0xFF0D1119),
+                                ]
+                              : const [
+                                  Color(0xFFE3EAF3),
+                                  Color(0xFFEDF1F7),
+                                  Color(0xFFDCE5F0),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: -80,
+                    left: -70,
+                    child: _blob(
+                        280,
+                        dark
+                            ? const Color(0xFF2A3D59)
+                            : const Color(0xFFA9C0DA),
+                        dark ? 0.38 : 0.26),
+                  ),
+                  Positioned(
+                    top: 190,
+                    right: -100,
+                    child: _blob(
+                        240,
+                        dark
+                            ? const Color(0xFF33465F)
+                            : const Color(0xFFC2D2E4),
+                        dark ? 0.30 : 0.22),
+                  ),
+                  Positioned(
+                    bottom: -100,
+                    left: 30,
+                    child: _blob(
+                        280,
+                        dark
+                            ? const Color(0xFF22344C)
+                            : const Color(0xFFB4C8DE),
+                        dark ? 0.30 : 0.20),
+                  ),
+                  Positioned.fill(
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-        ),
-        Positioned(
-          top: -80,
-          left: -70,
-          child: _blob(
-              280,
-              dark ? const Color(0xFF2A3D59) : const Color(0xFFA9C0DA),
-              dark ? 0.38 : 0.26),
-        ),
-        Positioned(
-          top: 190,
-          right: -100,
-          child: _blob(
-              240,
-              dark ? const Color(0xFF33465F) : const Color(0xFFC2D2E4),
-              dark ? 0.30 : 0.22),
-        ),
-        Positioned(
-          bottom: -100,
-          left: 30,
-          child: _blob(
-              280,
-              dark ? const Color(0xFF22344C) : const Color(0xFFB4C8DE),
-              dark ? 0.30 : 0.20),
-        ),
-        Positioned.fill(
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-            child: const SizedBox.expand(),
           ),
         ),
         child,
@@ -488,7 +525,9 @@ class GlassBackground extends StatelessWidget {
   }
 
   Widget _blob(double size, Color color, double alpha) {
-    return Container(
+    return AnimatedContainer(
+      duration: _fade,
+      curve: Curves.easeInOut,
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -532,8 +571,8 @@ class GlassCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF33415C)
-                .withValues(alpha: dark ? 0.26 : 0.10),
+            color:
+                const Color(0xFF33415C).withValues(alpha: dark ? 0.26 : 0.10),
             blurRadius: 30,
             offset: const Offset(0, 10),
           ),
@@ -543,7 +582,9 @@ class GlassCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOut,
             padding: padding,
             decoration: BoxDecoration(
               color: fill,
@@ -588,7 +629,9 @@ class GlassSurface extends StatelessWidget {
     final Color borderColor = useGlass
         ? Colors.white.withValues(alpha: dark ? 0.28 : 0.88)
         : (dark ? const Color(0xFF3A3A3C) : const Color(0xFFE3E5EA));
-    final Widget surface = Container(
+    final Widget surface = AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
       padding: padding,
       decoration: BoxDecoration(
         color: fill,
@@ -602,8 +645,8 @@ class GlassSurface extends StatelessWidget {
         borderRadius: borderRadius,
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF33415C)
-                .withValues(alpha: dark ? 0.30 : 0.12),
+            color:
+                const Color(0xFF33415C).withValues(alpha: dark ? 0.30 : 0.12),
             blurRadius: 30,
             offset: const Offset(0, 10),
           ),

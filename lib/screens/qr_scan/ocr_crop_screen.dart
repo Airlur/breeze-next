@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:io';
+import '../../platform/io_shim.dart';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -110,7 +111,7 @@ class _OcrCropScreenState extends State<OcrCropScreen> {
                           children: [
                             Positioned.fromRect(
                               rect: _imageDisplayRect,
-                              child: Image.file(_imageFile!, fit: BoxFit.fill),
+                              child: Image(image: localImageProvider(widget.imagePath), fit: BoxFit.fill),
                             ),
                             Positioned.fromRect(
                               rect: _imageDisplayRect,
@@ -218,6 +219,7 @@ class _OcrCropScreenState extends State<OcrCropScreen> {
   }
 
   Future<void> _performCropAndOcr() async {
+    if (kIsWeb) return; // ML Kit 无 Web 实现，识字降级不可用
     if (_loadedImage == null || _isRecognizing) return;
     setState(() => _isRecognizing = true);
 

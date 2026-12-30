@@ -1,5 +1,6 @@
-import 'dart:io';
+import '../platform/io_shim.dart';
 import '../config/theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../utils/logger.dart';
@@ -12,6 +13,7 @@ class PermissionUtil {
 
   /// Log-only helper, does not trigger system prompts.
   static Future<void> checkAllPermissions() async {
+    if (kIsWeb) return; // Web 无系统权限模型
     AppLogger.debug('\u5f00\u59cb\u68c0\u67e5\u6240\u6709\u6743\u9650\u72b6\u6001');
     final permissions = [
       Permission.camera,
@@ -27,6 +29,7 @@ class PermissionUtil {
   }
 
   Future<bool> requestStoragePermission(BuildContext context) async {
+    if (kIsWeb) return true;
     final status = await Permission.storage.status;
     if (status.isGranted) return true;
 
@@ -42,6 +45,7 @@ class PermissionUtil {
   }
 
   Future<bool> requestPhotosPermission(BuildContext context) async {
+    if (kIsWeb) return true; // 保存走浏览器下载
     try {
       final photoPermission =
           Platform.isIOS ? Permission.photos : Permission.storage;
@@ -106,6 +110,10 @@ class PermissionUtil {
   }
 
   Future<bool> requestCameraPermission(BuildContext context) async {
+    if (kIsWeb) {
+      // camera/ML Kit 无 Web 实现，扫码识字降级为不可用（提示由调用方发）
+      return false;
+    }
     final status = await Permission.camera.status;
 
     if (status.isGranted) {

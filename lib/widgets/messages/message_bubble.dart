@@ -1,5 +1,7 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
+import '../../config/app_route.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
@@ -9,6 +11,7 @@ import '../../models/device.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
 import '../common/file_type_icon.dart';
+import '../common/share_sheet.dart';
 import '../common/toast.dart';
 import 'image_viewer_screen.dart';
 
@@ -70,24 +73,24 @@ class MessageBubble extends StatelessWidget {
       child: device != null
           ? DeviceAvatar(device: device!, size: 40, circle: avatarCircle)
           : Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: isSelf
-              ? (dark ? Colors.white : Colors.black87)
-              : (dark ? Colors.white24 : Colors.black54),
-          borderRadius: BorderRadius.circular(avatarCircle ? 20 : 11),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          initial,
-          style: TextStyle(
-            color: isSelf && dark ? Colors.black : Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: isSelf
+                    ? (dark ? Colors.white : Colors.black87)
+                    : (dark ? Colors.white24 : Colors.black54),
+                borderRadius: BorderRadius.circular(avatarCircle ? 20 : 11),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                initial,
+                style: TextStyle(
+                  color: isSelf && dark ? Colors.black : Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
     );
 
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -246,15 +249,14 @@ class MessageBubble extends StatelessWidget {
             } else {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                    builder: (_) => ImageViewerScreen(file: f)),
+                AppPageRoute(builder: (_) => ImageViewerScreen(file: f)),
               );
             }
           },
           child: Hero(
             tag: 'image_${f.id}',
-            child: Image.file(
-              File(f.url),
+            child: Image(
+              image: localImageProvider(f.url),
               width: 220,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>
@@ -299,9 +301,8 @@ class MessageBubble extends StatelessWidget {
                   Text(size,
                       style: TextStyle(
                           fontSize: 12,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant)),
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
               ],
             ),
           ),
@@ -313,6 +314,11 @@ class MessageBubble extends StatelessWidget {
   Future<void> _openFile(BuildContext context, FileModel f) async {
     if (!File(f.url).existsSync()) {
       Toast.warning(context, '本地文件不存在');
+      return;
+    }
+    if (kIsWeb) {
+      // Web 无本地打开，走分享面板保存/分享本体
+      await showShareSheet(context, title: f.filename, filePath: f.url);
       return;
     }
     final result = await OpenFilex.open(f.url);
@@ -352,8 +358,8 @@ class _LinkTextState extends State<_LinkText> {
       r.dispose();
     }
     _recognizers.clear();
-    final RegExp regExp = RegExp(
-        r'((https?:\/\/)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(\/\S*)?)');
+    final RegExp regExp =
+        RegExp(r'((https?:\/\/)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(\/\S*)?)');
     final List<TextSpan> spans = [];
     int start = 0;
     for (final match in regExp.allMatches(widget.text)) {
@@ -411,8 +417,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   Duration _position = Duration.zero;
   Duration? _duration;
 
-  int? get _seconds =>
-      widget.file.durationSeconds ?? _duration?.inSeconds;
+  int? get _seconds => widget.file.durationSeconds ?? _duration?.inSeconds;
 
   @override
   void initState() {
@@ -438,7 +443,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   Future<void> _probeDuration() async {
     try {
       if (!File(widget.file.url).existsSync()) return;
-      await _player.setSource(DeviceFileSource(widget.file.url));
+      await _player.setSource(await _source());
       final Duration? dur = await _player.getDuration();
       if (mounted && dur != null) setState(() => _duration = dur);
     } catch (_) {
@@ -451,6 +456,11 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
     _player.dispose();
     super.dispose();
   }
+
+  /// Web 本体在内存文件系统，按字节播放；原生按文件路径。
+  Future<Source> _source() async => kIsWeb
+      ? BytesSource(await File(widget.file.url).readAsBytes())
+      : DeviceFileSource(widget.file.url);
 
   Future<void> _toggle() async {
     try {
@@ -465,7 +475,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         if (_started) {
           await _player.resume();
         } else {
-          await _player.play(DeviceFileSource(widget.file.url));
+          await _player.play(await _source());
           _started = true;
         }
         if (mounted) setState(() => _playing = true);
@@ -492,8 +502,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
     // 气泡宽度随时长伸缩（微信式），封顶避免占满屏
     final double width = (150 + sec * 4).clamp(150, 240).toDouble();
     const int barCount = 18;
-    final double progress = _duration == null ||
-            _duration!.inMilliseconds == 0
+    final double progress = _duration == null || _duration!.inMilliseconds == 0
         ? 0
         : (_position.inMilliseconds / _duration!.inMilliseconds)
             .clamp(0.0, 1.0);
@@ -528,9 +537,8 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
               child: Row(
                 children: List.generate(barCount, (i) {
                   final int h = 6 + ((seed >> (i % 12)) + i * 7) % 16;
-                  final bool lit = _playing || _started
-                      ? i / barCount <= progress
-                      : false;
+                  final bool lit =
+                      _playing || _started ? i / barCount <= progress : false;
                   return Expanded(
                     child: Container(
                       height: h.toDouble(),

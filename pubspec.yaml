@@ -2,7 +2,7 @@ name: breeze
 description: "Breeze 微风 - 多设备消息与文件互通（breeze-next 第一阶段）"
 
 publish_to: 'none'
-version: 0.1.0-beta.3+3
+version: 0.1.0-beta.4+4
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -39,6 +39,7 @@ dependencies:
   uuid: ^4.2.1
   path: ^1.8.3
   device_info_plus: ^12.2.0
+  package_info_plus: ^8.3.0
   image_picker: ^1.2.0
   url_launcher: ^6.3.1
   share_plus: ^12.0.1
@@ -48,6 +49,7 @@ dependencies:
   google_mlkit_barcode_scanning: ^0.14.1
   google_mlkit_commons: ^0.11.0
   image: ^4.0.17
+  archive: ^4.0.0
   camera: ^0.11.3
 
 dev_dependencies:
@@ -61,3 +63,4 @@ flutter:
   assets:
     - assets/images/
     - assets/file_icons/
+    - assets/logos/

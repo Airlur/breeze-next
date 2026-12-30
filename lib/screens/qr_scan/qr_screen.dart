@@ -5,6 +5,8 @@ import 'package:breeze/utils/logger.dart';
 import 'package:breeze/utils/permission_util.dart';
 import 'package:breeze/widgets/common/share_sheet.dart';
 import 'package:breeze/widgets/common/toast.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -69,6 +71,18 @@ class _QrScreenState extends State<QrScreen> {
           await whiteBgImage.toByteData(format: ui.ImageByteFormat.png);
       final buffer = byteData!.buffer.asUint8List();
 
+      if (kIsWeb) {
+        // Web 无相册，走浏览器下载保存二维码图片
+        final String? saved = await FilePicker.platform.saveFile(
+          dialogTitle: '保存二维码',
+          fileName: 'qr_code_${DateTime.now().millisecondsSinceEpoch}.png',
+          bytes: buffer,
+        );
+        if (saved != null && context.mounted) {
+          Toast.success(context, '二维码已保存');
+        }
+        return;
+      }
       final result = await ImageGallerySaverPlus.saveImage(
         buffer,
         quality: 100,

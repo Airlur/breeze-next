@@ -49,11 +49,15 @@ class MyApp extends StatelessWidget {
       theme: theme,
       darkTheme: darkTheme,
       themeMode: themeMode,
+      // 主题切换 300ms 渐变（明暗/风格都走 AnimatedTheme 插值）
+      themeAnimationDuration: const Duration(milliseconds: 300),
+      themeAnimationCurve: Curves.easeInOut,
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
-        if (!isGlass) return child;
+        // 玻璃背景常驻、按风格淡入淡出，切主题不重建页面、不丢状态
         return GlassBackground(
           dark: Theme.of(context).brightness == Brightness.dark,
+          visible: isGlass,
           child: child,
         );
       },

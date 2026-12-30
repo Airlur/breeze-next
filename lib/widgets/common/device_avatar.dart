@@ -1,45 +1,130 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../models/device.dart';
+import '../../platform/io_shim.dart';
+import '../../platform/web_device.dart';
 
-/// 设备类别（与 Device.category 的取值一致，模型字段由子任务 C 添加：
-/// `String category` 默认「手机」、`String? avatar` 存头像库 key 或本地路径）。
-const List<String> deviceCategories = ['手机', '电脑', '平板', '服务器'];
+/// 设备类别：手机 / 电脑 / 平板 / Web（已去掉服务器）。
+const List<String> deviceCategories = Device.categories;
 
-/// 头像库一项：key 存入 Device.avatar，label 供选择界面展示。
+/// 头像库一项：key 存入 Device.avatar，logo 为 assets/logos/<key>.svg
+/// 真 logo（Simple Icons 开源图标，红米/iQOO/真我/Windows/Edge 为自备 SVG）。
 class DeviceAvatarOption {
   final String key;
   final String label;
-  final IconData icon;
-  const DeviceAvatarOption(this.key, this.label, this.icon);
+  const DeviceAvatarOption(this.key, this.label);
+
+  String get asset => 'assets/logos/$key.svg';
 }
 
-/// 内置头像库：系统/品牌风格线性图标，克制单色，不做彩色拼贴。
-const List<DeviceAvatarOption> deviceAvatarLibrary = [
-  DeviceAvatarOption('phone', '手机', Icons.smartphone_outlined),
-  DeviceAvatarOption('android', 'Android', Icons.android),
-  DeviceAvatarOption('iphone', 'iPhone', Icons.phone_iphone_outlined),
-  DeviceAvatarOption('laptop', '笔记本', Icons.laptop_outlined),
-  DeviceAvatarOption('windows', 'Windows', Icons.laptop_windows_outlined),
-  DeviceAvatarOption('macbook', 'MacBook', Icons.laptop_mac_outlined),
-  DeviceAvatarOption('desktop', '台式机', Icons.desktop_windows_outlined),
-  DeviceAvatarOption('imac', 'iMac', Icons.desktop_mac_outlined),
-  DeviceAvatarOption('tablet', '平板', Icons.tablet_outlined),
-  DeviceAvatarOption('ipad', 'iPad', Icons.tablet_mac_outlined),
-  DeviceAvatarOption('server', '服务器', Icons.dns_outlined),
-  DeviceAvatarOption('watch', '手表', Icons.watch_outlined),
-  DeviceAvatarOption('router', '路由器', Icons.router_outlined),
-  DeviceAvatarOption('tv', '电视', Icons.tv_outlined),
+/// 手机 / 平板共用品牌库。
+const List<DeviceAvatarOption> brandAvatarLibrary = [
+  DeviceAvatarOption('huawei', '华为'),
+  DeviceAvatarOption('honor', '荣耀'),
+  DeviceAvatarOption('xiaomi', '小米'),
+  DeviceAvatarOption('redmi', '红米'),
+  DeviceAvatarOption('oppo', 'OPPO'),
+  DeviceAvatarOption('oneplus', '一加'),
+  DeviceAvatarOption('vivo', 'vivo'),
+  DeviceAvatarOption('iqoo', 'iQOO'),
+  DeviceAvatarOption('samsung', '三星'),
+  DeviceAvatarOption('apple', '苹果'),
+  DeviceAvatarOption('meizu', '魅族'),
+  DeviceAvatarOption('realme', '真我'),
 ];
 
-/// 设备头像：优先本地图片，其次头像库图标，最后按类别（结合系统类型）兜底。
-///
-/// - `device.avatar` 为头像库 key 时显示对应图标；
-/// - 为本地路径（非库 key 的非空字符串）时显示图片，文件缺失回退图标；
-/// - 为空/null 时按 `device.category` 显示类别图标，
-///   手机/电脑再结合 `device.deviceType` 区分 Android/iPhone/Windows/Mac。
+/// 电脑系统库。
+const List<DeviceAvatarOption> computerAvatarLibrary = [
+  DeviceAvatarOption('windows', 'Windows'),
+  DeviceAvatarOption('macos', 'macOS'),
+  DeviceAvatarOption('linux', 'Linux'),
+];
+
+/// Web 浏览器库（副标题按形态显示手机/平板/电脑浏览器）。
+const List<DeviceAvatarOption> webAvatarLibrary = [
+  DeviceAvatarOption('chrome', 'Chrome'),
+  DeviceAvatarOption('safari', 'Safari'),
+  DeviceAvatarOption('edge', 'Edge'),
+  DeviceAvatarOption('firefox', 'Firefox'),
+  DeviceAvatarOption('opera', 'Opera'),
+  DeviceAvatarOption('brave', 'Brave'),
+];
+
+/// 某类别的头像库；手机与平板共用品牌库（排序也共用一份）。
+List<DeviceAvatarOption> avatarLibraryFor(String category) {
+  switch (category) {
+    case '电脑':
+      return computerAvatarLibrary;
+    case 'Web':
+      return webAvatarLibrary;
+    case '手机':
+    case '平板':
+    default:
+      return brandAvatarLibrary;
+  }
+}
+
+/// 头像库排序持久化 key（手机/平板共用 brand 一份）。
+String avatarOrderKeyFor(String category) => switch (category) {
+      '电脑' => 'avatar_order_computer',
+      'Web' => 'avatar_order_web',
+      _ => 'avatar_order_brand',
+    };
+
+/// 全部头像库（查 label / 是否库 key 用）。
+const List<DeviceAvatarOption> deviceAvatarLibrary = [
+  ...brandAvatarLibrary,
+  ...computerAvatarLibrary,
+  ...webAvatarLibrary,
+  DeviceAvatarOption('android', 'Android'),
+];
+
+/// 旧版头像 key 的线性图标兜底（旧设备已选的头像继续显示，不进选择库）。
+const Map<String, IconData> _legacyAvatarIcons = {
+  'phone': Icons.smartphone_outlined,
+  'iphone': Icons.phone_iphone_outlined,
+  'laptop': Icons.laptop_outlined,
+  'macbook': Icons.laptop_mac_outlined,
+  'desktop': Icons.desktop_windows_outlined,
+  'imac': Icons.desktop_mac_outlined,
+  'tablet': Icons.tablet_outlined,
+  'ipad': Icons.tablet_mac_outlined,
+  'watch': Icons.watch_outlined,
+  'router': Icons.router_outlined,
+  'tv': Icons.tv_outlined,
+};
+
+/// 纯黑 logo：深色底上需反白，否则看不见。
+const Set<String> _monoBlackLogos = {'honor', 'apple', 'macos', 'iqoo', 'x'};
+
+/// logo SVG 展示（头像库与分享面板共用）。
+class LogoSvg extends StatelessWidget {
+  final String logoKey;
+  final double size;
+  const LogoSvg({super.key, required this.logoKey, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    return SvgPicture.asset(
+      'assets/logos/$logoKey.svg',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      colorFilter: dark && _monoBlackLogos.contains(logoKey)
+          ? const ColorFilter.mode(Colors.white, BlendMode.srcIn)
+          : null,
+      placeholderBuilder: (_) => Icon(Icons.devices_outlined, size: size),
+    );
+  }
+}
+
+/// 设备副标题前缀：Web 显示手机/平板/电脑浏览器，其余显示类别。
+String deviceCategoryLabel(Device device) =>
+    device.category == 'Web' ? webSubtitleFor(device.deviceType) : device.category;
+
+/// 设备头像：优先本地图片，其次头像库 logo，最后按类别+类型推导 logo/图标。
 class DeviceAvatar extends StatelessWidget {
   final Device device;
   final double size;
@@ -54,52 +139,57 @@ class DeviceAvatar extends StatelessWidget {
     this.circle = false,
   });
 
-  /// 头像库 key 对应的图标；不是库 key 时返回 null。
-  static IconData? libraryIcon(String? avatar) {
+  /// 头像库 key 对应的选项；不是库 key 时返回 null。
+  static DeviceAvatarOption? libraryOption(String? avatar) {
     if (avatar == null || avatar.isEmpty) return null;
     for (final option in deviceAvatarLibrary) {
-      if (option.key == avatar) return option.icon;
+      if (option.key == avatar) return option;
     }
     return null;
   }
 
-  /// avatar 是否为本地图片路径（非空且不是头像库 key）。
+  /// avatar 是否为本地图片路径（非空、不是库 key 也不是旧 key）。
   static bool isLocalPath(String? avatar) =>
-      avatar != null && avatar.isNotEmpty && libraryIcon(avatar) == null;
+      avatar != null &&
+      avatar.isNotEmpty &&
+      libraryOption(avatar) == null &&
+      !_legacyAvatarIcons.containsKey(avatar);
 
-  /// 类别兜底图标：类别决定大类，系统类型决定品牌风格。
-  static IconData categoryIcon(Device device) {
+  /// 未选头像时按类别+类型推导的 logo key；推导不出返回 null 走线性图标。
+  static String? defaultLogoKey(Device device) {
     final String type = device.deviceType.toLowerCase();
     switch (device.category) {
       case '电脑':
-      case 'computer':
-      case 'desktop':
-      case 'laptop':
-        if (type.contains('mac')) return Icons.laptop_mac_outlined;
-        if (type.contains('windows') || type.contains('win')) {
-          return Icons.laptop_windows_outlined;
+        if (type.contains('mac')) return 'macos';
+        if (type.contains('linux')) return 'linux';
+        return 'windows';
+      case 'Web':
+        for (final option in webAvatarLibrary) {
+          if (type.contains(option.key)) return option.key;
         }
+        return 'chrome';
+      case '平板':
+        if (type.contains('ios') || type.contains('ipad')) return 'apple';
+        return null;
+      case '手机':
+      default:
+        if (type.contains('ios') || type.contains('iphone')) return 'apple';
+        if (type.contains('android')) return 'android';
+        return null;
+    }
+  }
+
+  /// 类别兜底线性图标（无 logo 可推导时）。
+  static IconData categoryIcon(Device device) {
+    switch (device.category) {
+      case '电脑':
         return Icons.laptop_outlined;
       case '平板':
-      case 'tablet':
-        if (type.contains('ios') || type.contains('ipad')) {
-          return Icons.tablet_mac_outlined;
-        }
         return Icons.tablet_outlined;
-      case '服务器':
-      case 'server':
-        return Icons.dns_outlined;
+      case 'Web':
+        return Icons.language_outlined;
       case '手机':
-      case 'phone':
       default:
-        if (type.contains('ios') || type.contains('iphone')) {
-          return Icons.phone_iphone_outlined;
-        }
-        if (type.contains('android')) return Icons.phone_android_outlined;
-        if (type.contains('mac')) return Icons.laptop_mac_outlined;
-        if (type.contains('windows') || type.contains('win')) {
-          return Icons.laptop_windows_outlined;
-        }
         return Icons.smartphone_outlined;
     }
   }
@@ -115,15 +205,15 @@ class DeviceAvatar extends StatelessWidget {
       final String path = avatar!.startsWith('file://')
           ? Uri.parse(avatar).toFilePath()
           : avatar;
-      child = Image.file(
-        File(path),
+      child = Image(
+        image: localImageProvider(path),
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _icon(context, dark),
+        errorBuilder: (_, __, ___) => _fallback(context, dark),
       );
     } else {
-      child = _icon(context, dark);
+      child = _fallback(context, dark);
     }
 
     return Container(
@@ -146,9 +236,14 @@ class DeviceAvatar extends StatelessWidget {
     );
   }
 
-  Widget _icon(BuildContext context, bool dark) {
+  Widget _fallback(BuildContext context, bool dark) {
+    final DeviceAvatarOption? option = libraryOption(device.avatar);
+    final String? logoKey = option?.key ?? defaultLogoKey(device);
+    if (logoKey != null) {
+      return Center(child: LogoSvg(logoKey: logoKey, size: size * 0.62));
+    }
     final IconData icon =
-        libraryIcon(device.avatar) ?? categoryIcon(device);
+        _legacyAvatarIcons[device.avatar] ?? categoryIcon(device);
     return Icon(
       icon,
       size: size * 0.55,

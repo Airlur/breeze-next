@@ -1,5 +1,7 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
+import '../../config/app_route.dart';
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
@@ -19,21 +21,23 @@ class ScanScreen extends StatefulWidget {
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateMixin {
+class _ScanScreenState extends State<ScanScreen>
+    with SingleTickerProviderStateMixin {
   ScanMode _scanMode = ScanMode.qrCode;
-  
+
   // 统一使用 CameraController
   CameraController? _cameraController;
   CameraDescription? _camera;
-  
+
   // 识别器
-  final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.chinese);
+  final TextRecognizer _textRecognizer =
+      TextRecognizer(script: TextRecognitionScript.chinese);
   final BarcodeScanner _barcodeScanner = BarcodeScanner();
-  
+
   // 状态锁
   bool _isStreamingFrame = false; // 后台流处理锁（不影响UI）
-  bool _isCapturing = false;      // 前台拍照锁（控制UI loading）
-  
+  bool _isCapturing = false; // 前台拍照锁（控制UI loading）
+
   bool _isFlashOn = false;
   final GlobalKey _topButtonsKey = GlobalKey();
 
@@ -84,16 +88,16 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         _camera!,
         ResolutionPreset.veryHigh, // 提升分辨率
         enableAudio: false,
-        imageFormatGroup: Platform.isAndroid 
-            ? ImageFormatGroup.nv21 
+        imageFormatGroup: Platform.isAndroid
+            ? ImageFormatGroup.nv21
             : ImageFormatGroup.bgra8888,
       );
 
       await _cameraController!.initialize();
-      
+
       // 启动实时流处理
       await _cameraController!.startImageStream(_processCameraImage);
-      
+
       if (mounted) setState(() {});
     } catch (e) {
       AppLogger.error('相机初始化失败', e);
@@ -104,7 +108,12 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   // 核心：实时图像处理流
   Future<void> _processCameraImage(CameraImage image) async {
     // 如果正在拍照(_isCapturing)或者流正在处理中(_isStreamingFrame)，则跳过
-    if (_isCapturing || _isStreamingFrame || _cameraController == null || _camera == null) return;
+    if (_isCapturing ||
+        _isStreamingFrame ||
+        _cameraController == null ||
+        _camera == null) {
+      return;
+    }
     _isStreamingFrame = true;
 
     try {
@@ -119,14 +128,13 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
           if (!mounted) return;
           // 停止流，避免多次触发
-          await _cameraController?.stopImageStream(); 
+          await _cameraController?.stopImageStream();
           if (mounted) {
             Navigator.pop(context, barcodes.first.rawValue);
           }
         }
-      } 
+      }
       // OCR 模式不自动触发
-      
     } catch (e) {
       AppLogger.error('图像识别出错', e);
     } finally {
@@ -147,7 +155,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   // 切换模式不再需要销毁相机，只需要切换状态和动画
   Future<void> _switchMode(ScanMode mode) async {
     if (_scanMode == mode) return;
-    
+
     setState(() {
       _scanMode = mode;
     });
@@ -206,9 +214,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
 
   Widget _buildCameraPreview() {
     if (_cameraController == null || !_cameraController!.value.isInitialized) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white));
+      return const Center(
+          child: CircularProgressIndicator(color: Colors.white));
     }
-    
+
     final size = MediaQuery.of(context).size;
     var scale = size.aspectRatio * _cameraController!.value.aspectRatio;
     if (scale < 1) scale = 1 / scale;
@@ -348,7 +357,8 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
           foregroundColor: Colors.white,
           backgroundColor: Colors.white24,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
         ),
         onPressed: _pickImageForQr,
       ),
@@ -377,7 +387,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
 
   // ... 辅助方法 ...
   Widget _buildCorner(bool isTop, bool isLeft) {
-     return Positioned(
+    return Positioned(
       top: isTop ? 0 : null,
       bottom: !isTop ? 0 : null,
       left: isLeft ? 0 : null,
@@ -420,10 +430,14 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   }
 
   Future<void> _pickImageForQr() async {
+    if (kIsWeb) {
+      _showError('Web 预览暂不支持扫码/识字');
+      return;
+    }
     // 暂停流处理，防止冲突
     await _cameraController?.stopImageStream();
-    
-     try {
+
+    try {
       final ImagePicker picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
 
@@ -445,13 +459,15 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     } finally {
       // 恢复流处理
       if (mounted && _cameraController != null) {
-         await _cameraController!.startImageStream(_processCameraImage);
+        await _cameraController!.startImageStream(_processCameraImage);
       }
     }
   }
 
   Future<void> _captureAndRecognizeText() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
+    if (_cameraController == null || !_cameraController!.value.isInitialized) {
+      return;
+    }
     if (_isCapturing) return;
 
     setState(() => _isCapturing = true);
@@ -463,10 +479,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       }
       // 关键：暂停预览，释放 GPU/Surface 资源
       await _cameraController!.pausePreview();
-      
+
       // 2. 拍照
       final XFile file = await _cameraController!.takePicture();
-      
+
       if (!mounted) return;
       setState(() => _isCapturing = false);
 
@@ -474,10 +490,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       if (mounted) {
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => OcrCropScreen(imagePath: file.path)),
+          AppPageRoute(builder: (_) => OcrCropScreen(imagePath: file.path)),
         );
       }
-      
+
       // 4. 页面返回后恢复流处理
       if (mounted && _cameraController != null) {
         // 先恢复预览
@@ -489,13 +505,13 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       AppLogger.error('拍照失败', e);
       if (mounted) {
         try {
-           // 尝试恢复
-           if (_cameraController != null) {
-             await _cameraController!.resumePreview();
-             if (!_cameraController!.value.isStreamingImages) {
-                await _cameraController!.startImageStream(_processCameraImage);
-             }
-           }
+          // 尝试恢复
+          if (_cameraController != null) {
+            await _cameraController!.resumePreview();
+            if (!_cameraController!.value.isStreamingImages) {
+              await _cameraController!.startImageStream(_processCameraImage);
+            }
+          }
         } catch (_) {}
 
         setState(() => _isCapturing = false);
@@ -505,7 +521,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   }
 
   void _showError(String message) {
-     if (!mounted) return;
+    if (!mounted) return;
     Toast.error(context, message);
   }
 
@@ -513,7 +529,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     final granted = await PermissionUtil().requestCameraPermission(context);
     if (!mounted) return;
     if (!granted) {
-      _showError('需要相机权限才能扫码');
+      _showError(kIsWeb ? 'Web 预览暂不支持扫码/识字' : '需要相机权限才能扫码');
       Navigator.pop(context);
     } else {
       _initCameraController();

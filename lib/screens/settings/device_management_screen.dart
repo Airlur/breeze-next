@@ -1,13 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/theme.dart';
 import '../../models/device.dart';
+import '../../platform/io_shim.dart';
+import '../../services/local/order_prefs.dart';
 import '../../services/local/app_settings.dart';
 import '../../services/local/db_service.dart';
 import '../../widgets/common/confirm_dialog.dart';
@@ -82,7 +81,7 @@ class DeviceManagementScreen extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(
-        '${device.category} · ${device.isOnline ? '在线' : '离线'}'
+        '${deviceCategoryLabel(device)} · ${device.isOnline ? '在线' : '离线'}'
         '${!device.isOnline && device.lastActive != null ? ' · 最后活跃 ${_fmt(device.lastActive!)}' : ''}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -194,7 +193,7 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          device.isOnline ? '在线' : '离线',
+                          '${deviceCategoryLabel(device)} · ${device.isOnline ? '在线' : '离线'}',
                           style: TextStyle(fontSize: 13, color: muted),
                         ),
                       ],
@@ -311,10 +310,7 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
   String _avatarLabel(Device device) {
     final String? avatar = device.avatar;
     if (avatar == null || avatar.isEmpty) return '默认';
-    for (final option in deviceAvatarLibrary) {
-      if (option.key == avatar) return option.label;
-    }
-    return '自定义图片';
+    return DeviceAvatar.libraryOption(avatar)?.label ?? '自定义图片';
   }
 
   String _typeLabel(String type) {
@@ -329,7 +325,10 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
         return 'macOS';
       case 'desktop':
         return '桌面';
+      case 'tablet':
+        return '平板';
       default:
+        if (type.toLowerCase().startsWith('web')) return 'Web 浏览器';
         return type.isEmpty ? '未知' : type;
     }
   }
@@ -395,6 +394,9 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
                     size: 40,
                   ),
                   title: Text(category),
+                  subtitle: category == 'Web'
+                      ? const Text('浏览器 logo，副标题显示手机/平板/电脑浏览器')
+                      : null,
                   trailing: device.category == category
                       ? const Icon(Icons.check,
                           color: AppTheme.selectedColor)
@@ -417,117 +419,14 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (ctx) {
-        final bool dark = Theme.of(ctx).brightness == Brightness.dark;
-        return GlassSurface(
-          borderRadius:
-              const BorderRadius.vertical(top: Radius.circular(30)),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('头像',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 14),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 5,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                    ),
-                    itemCount: deviceAvatarLibrary.length,
-                    itemBuilder: (ctx, i) {
-                      final option = deviceAvatarLibrary[i];
-                      final bool selected = device.avatar == option.key;
-                      return GestureDetector(
-                        onTap: () => Navigator.pop(ctx, option.key),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: dark
-                                    ? const Color(0xFF2C2C2E)
-                                    : const Color(0xFFF0F0F3),
-                                border: Border.all(
-                                  color: selected
-                                      ? AppTheme.selectedColor
-                                      : Colors.transparent,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Icon(
-                                option.icon,
-                                size: 26,
-                                color: selected
-                                    ? AppTheme.selectedColor
-                                    : (dark
-                                        ? const Color(0xFFD1D1D6)
-                                        : const Color(0xFF3A3A3C)),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              option.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: selected
-                                    ? AppTheme.selectedColor
-                                    : Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => Navigator.pop(ctx, '__upload__'),
-                          icon: const Icon(Icons.image_outlined, size: 18),
-                          label: const Text('上传图片'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => Navigator.pop(ctx, ''),
-                          icon: const Icon(Icons.restart_alt,
-                              size: 18),
-                          label: const Text('恢复默认'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      builder: (ctx) => _AvatarPickerSheet(device: device),
     );
     if (picked == null || !mounted) return;
     if (picked == '__upload__') {
       await _uploadAvatar(device);
       return;
     }
-    // 空字符串表示恢复默认（按类别图标），避开 copyWith 无法清 null 的问题。
+    // 空字符串表示恢复默认（按类别 logo），避开 copyWith 无法清 null 的问题。
     await _save(device.copyWith(avatar: picked));
     if (mounted) Toast.success(context, '头像已更新');
   }
@@ -543,15 +442,16 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
     String path = picked.path;
     try {
       // 复制进应用目录，避免相册原图被删/临时路径失效后头像丢失。
-      final Directory docs = await getApplicationDocumentsDirectory();
-      final Directory dir = Directory('${docs.path}/device_avatars');
+      // 按字节写入，Web（内存文件系统）同样可用。
+      final Directory dir =
+          Directory('${await appDocumentsPath()}/device_avatars');
       if (!await dir.exists()) await dir.create(recursive: true);
-      final String ext = picked.path.contains('.')
-          ? picked.path.substring(picked.path.lastIndexOf('.'))
+      final String ext = picked.name.contains('.')
+          ? picked.name.substring(picked.name.lastIndexOf('.'))
           : '.jpg';
       final String target =
           '${dir.path}/${device.deviceId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-      await File(picked.path).copy(target);
+      await File(target).writeAsBytes(await picked.readAsBytes());
       path = target;
     } catch (_) {
       // 复制失败时退回原路径，至少本次可用。
@@ -578,5 +478,198 @@ class _DeviceDetailSheetState extends State<_DeviceDetailSheet> {
     if (!mounted) return;
     Navigator.pop(context);
     Toast.success(context, '设备已移除');
+  }
+}
+
+/// 头像库弹层：按设备类别展示（手机/平板品牌库、电脑系统库、Web 浏览器库），
+/// 长按拖拽排序（AnimatedPositioned 平滑让位），顺序持久化保存。
+class _AvatarPickerSheet extends StatefulWidget {
+  final Device device;
+  const _AvatarPickerSheet({required this.device});
+
+  @override
+  State<_AvatarPickerSheet> createState() => _AvatarPickerSheetState();
+}
+
+class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
+  List<DeviceAvatarOption> _options = const [];
+  String? _draggingKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _options = avatarLibraryFor(widget.device.category);
+    _loadOrder();
+  }
+
+  Future<void> _loadOrder() async {
+    final List<DeviceAvatarOption> all =
+        avatarLibraryFor(widget.device.category);
+    final List<String> order = await OrderPrefs.load(
+        avatarOrderKeyFor(widget.device.category),
+        [for (final o in all) o.key]);
+    if (!mounted) return;
+    setState(() {
+      _options = [
+        for (final String key in order) all.firstWhere((o) => o.key == key),
+      ];
+    });
+  }
+
+  void _moveTo(String key, int targetIndex) {
+    final int from = _options.indexWhere((o) => o.key == key);
+    if (from < 0 || from == targetIndex) return;
+    setState(() {
+      final DeviceAvatarOption option = _options.removeAt(from);
+      _options.insert(targetIndex, option);
+    });
+  }
+
+  void _saveOrder() {
+    OrderPrefs.save(avatarOrderKeyFor(widget.device.category),
+        [for (final o in _options) o.key]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    return GlassSurface(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Text('头像',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  const SizedBox(width: 8),
+                  Text('${widget.device.category}头像库 · 长按拖动排序',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const int columns = 5;
+                  const double cellHeight = 78;
+                  final double cellWidth = constraints.maxWidth / columns;
+                  final int rows =
+                      (_options.length + columns - 1) ~/ columns;
+                  return SizedBox(
+                    height: rows * cellHeight,
+                    child: Stack(
+                      children: [
+                        for (int i = 0; i < _options.length; i++)
+                          AnimatedPositioned(
+                            key: ValueKey<String>(_options[i].key),
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            left: (i % columns) * cellWidth,
+                            top: (i ~/ columns) * cellHeight,
+                            width: cellWidth,
+                            height: cellHeight,
+                            child: _cell(context, _options[i], i, dark),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context, '__upload__'),
+                      icon: const Icon(Icons.image_outlined, size: 18),
+                      label: const Text('上传图片'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context, ''),
+                      icon: const Icon(Icons.restart_alt, size: 18),
+                      label: const Text('恢复默认'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(
+      BuildContext context, DeviceAvatarOption option, int index, bool dark) {
+    final bool selected = widget.device.avatar == option.key;
+    final Widget tile = _tile(option, selected, dark);
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) {
+        if (details.data != option.key) _moveTo(details.data, index);
+        return false; // 排序已实时完成，不真正接受落点
+      },
+      builder: (context, candidate, rejected) {
+        return LongPressDraggable<String>(
+          data: option.key,
+          feedback: Material(
+            type: MaterialType.transparency,
+            child: Transform.scale(scale: 1.12, child: tile),
+          ),
+          childWhenDragging: Opacity(opacity: 0.25, child: tile),
+          onDragStarted: () => setState(() => _draggingKey = option.key),
+          onDragEnd: (_) {
+            setState(() => _draggingKey = null);
+            _saveOrder();
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (_draggingKey == null) Navigator.pop(context, option.key);
+            },
+            child: tile,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _tile(DeviceAvatarOption option, bool selected, bool dark) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xFF2C2C2E) : const Color(0xFFF0F0F3),
+            border: Border.all(
+              color: selected ? AppTheme.selectedColor : Colors.transparent,
+              width: 2,
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Center(child: LogoSvg(logoKey: option.key, size: 30)),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          option.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            color: selected ? AppTheme.selectedColor : Colors.grey,
+          ),
+        ),
+      ],
+    );
   }
 }

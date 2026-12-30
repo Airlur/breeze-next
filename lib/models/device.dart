@@ -27,12 +27,22 @@ class Device {
   }) : category = category ?? inferCategory(deviceType),
        createdAt = createdAt ?? DateTime.now();
 
+  /// 类别只有手机 / 电脑 / 平板 / Web（已去掉服务器）。
+  static const List<String> categories = ['手机', '电脑', '平板', 'Web'];
+
   static String inferCategory(String type) {
     final t = type.toLowerCase();
+    if (t.startsWith('web') || t.contains('browser')) return 'Web';
     if (t.contains('tablet') || t.contains('ipad')) return '平板';
-    if (t.contains('server')) return '服务器';
-    if (t.contains('windows') || t.contains('mac') || t.contains('linux') || t.contains('desktop')) return '电脑';
+    if (t.contains('windows') || t.contains('mac') || t.contains('linux') || t.contains('desktop') || t.contains('server')) return '电脑';
     return '手机';
+  }
+
+  /// 旧数据归一：服务器→电脑，未知类别按类型推断。
+  static String normalizeCategory(String? category, String type) {
+    if (category == '服务器') return '电脑';
+    if (category != null && categories.contains(category)) return category;
+    return inferCategory(type);
   }
 
   String get initials {
@@ -77,14 +87,22 @@ class Device {
     };
   }
 
+  static String? _normalizeAvatar(String? avatar) {
+    if (avatar == null || avatar.isEmpty || avatar == 'server') return null;
+    return avatar;
+  }
+
   factory Device.fromMap(Map<String, dynamic> map) {
     return Device(
       id: map['id']?.toString() ?? '',
       deviceId: map['device_id']?.toString() ?? '',
       deviceName: (map['device_name']?.toString() ?? '未知设备').replaceAll('（模拟）', ''),
       deviceType: map['device_type']?.toString() ?? 'unknown',
-      category: (map['category']?.toString().isNotEmpty ?? false) ? map['category'].toString() : null,
-      avatar: (map['avatar']?.toString().isNotEmpty ?? false) ? map['avatar'].toString() : null,
+      category: normalizeCategory(
+        map['category']?.toString(),
+        map['device_type']?.toString() ?? 'unknown',
+      ),
+      avatar: _normalizeAvatar(map['avatar']?.toString()),
       isMaster: map['is_master'] == 1 || map['is_master'] == true,
       isOnline: map['is_online'] == 1 || map['is_online'] == true,
       lastActive: map['last_active'] != null

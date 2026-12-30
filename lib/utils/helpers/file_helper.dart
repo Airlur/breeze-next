@@ -1,13 +1,11 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import '../../config/constants.dart';
 import '../../utils/logger.dart';
 
 class FileHelper {
   static Future<String> getLocalFilePath(String fileName) async {
-    final directory = await getApplicationDocumentsDirectory();
-    return path.join(directory.path, 'files', fileName);
+    return path.join(await appDocumentsPath(), 'files', fileName);
   }
 
   static Future<bool> isValidFile(File file) async {
@@ -32,8 +30,7 @@ class FileHelper {
 
   static Future<void> cleanupOldFiles(int daysOld) async {
     try {
-      final directory = await getApplicationDocumentsDirectory();
-      final filesDir = Directory(path.join(directory.path, 'files'));
+      final filesDir = Directory(path.join(await appDocumentsPath(), 'files'));
       if (!await filesDir.exists()) return;
 
       final now = DateTime.now();

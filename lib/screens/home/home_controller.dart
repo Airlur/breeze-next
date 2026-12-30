@@ -1,4 +1,5 @@
-import 'dart:io';
+import '../../platform/io_shim.dart';
+import '../../config/app_route.dart';
 import 'package:flutter/material.dart';
 import 'package:mime/mime.dart';
 import 'package:uuid/uuid.dart';
@@ -121,8 +122,7 @@ class HomeController extends ChangeNotifier {
     final String savedPath = await _storage.saveFile(source, filename);
     final File saved = File(savedPath);
     final int size = await saved.length();
-    final String mime =
-        lookupMimeType(savedPath) ?? 'application/octet-stream';
+    final String mime = lookupMimeType(savedPath) ?? 'application/octet-stream';
     final String fileId = const Uuid().v4();
     await _db.insertFile(FileModel(
       id: fileId,
@@ -145,7 +145,8 @@ class HomeController extends ChangeNotifier {
   Future<void> editTextMessage(String messageId, String newContent) async {
     final Message? m = _find(messageId);
     if (m == null || !m.isText) return;
-    await _db.updateMessage(m.copyWith(content: newContent.trim(), isEdited: true));
+    await _db
+        .updateMessage(m.copyWith(content: newContent.trim(), isEdited: true));
     await reload();
   }
 
@@ -173,8 +174,7 @@ class HomeController extends ChangeNotifier {
     for (final id in ids) {
       final Message? m = _find(id);
       if (m == null) continue;
-      snapshots.add(
-          DeletedSnapshot(m, m.isFile ? fileCache[m.content] : null));
+      snapshots.add(DeletedSnapshot(m, m.isFile ? fileCache[m.content] : null));
       await _db.deleteMessage(id);
     }
     await reload();
@@ -233,7 +233,7 @@ class HomeController extends ChangeNotifier {
       if (!context.mounted) return;
       await Navigator.push(
         context,
-        MaterialPageRoute(
+        AppPageRoute(
           builder: (_) => ScanResultScreen(
             content: code,
             url: isUrl ? code : null,
