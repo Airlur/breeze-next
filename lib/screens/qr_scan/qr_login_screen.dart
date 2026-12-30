@@ -53,7 +53,7 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
     if (_busy || _done) return;
     _busy = true;
     try {
-      final input = MlKitUtils.convertCameraImage(
+      final input = MLKitUtils.convertCameraImage(
           image, _controller!.description);
       if (input == null) return;
       final barcodes = await _scanner.processImage(input);
