@@ -81,7 +81,7 @@
 - 技术文档用简体中文撰写
 - 用户指南用简体中文说明
 ## breeze-next 第一阶段（2026-12-30）
-- 包名 com.airlur.breeze_next，应用名 Breeze，版本 0.1.0+1；pubspec name 保留 breeze 减少 import 风险。
+- 包名 com.airlur.breeze_next，应用名 Breeze，版本 0.1.0-beta.1+1；pubspec name 保留 breeze 减少 import 风险。
 - 主题四套+跟随系统（config/theme.dart + services/local/app_settings.dart 持久化）；登录为本地模拟校验，默认服务器 https://breeze.fnc.de5.net。
 - 主界面/消息/输入/设置重写：screens/home、screens/login、screens/settings、widgets/messages/message_bubble.dart；扫码/OCR/QR（screens/qr_scan）原样保留。
 - DB v2：messages.target_device_id、devices.is_online，onUpgrade 容错迁移；模拟设备种子 sim-*，在线/云端用量/改密码/清云端为模拟并在 UI 标注。
@@ -92,3 +92,4 @@
 - 界面清单块3 @与弹层（2026-12-30）：@ 标签进输入胶囊内（设备头像+@名+✕，发送后清除）、输入 @/长按消息头像在输入框上方浮出设备列表（可筛选/高亮）、设备切换与三点菜单改顶栏下方锚点浮层（原型 top:76）、长按菜单锚定气泡上方三列网格+箭头；全部弹层（设备/@/三点/长按/附件/转发/对话框/设置底弹层）玻璃主题走 config/theme.dart GlassSurface/GlassAlertDialog 毛玻璃半透明浓底，非玻璃实色，dialog/bottomSheet/popupMenu 主题兜底。
 - 界面清单块4 设置与确认（2026-12-30）：设置页对原型 v3（线性图标盒 .sic、文案/行尾值、通知频道服务器告警/价格监控/备份结果、云端存储/导出数据/导入数据/清除本地缓存/清除某台设备记录/清除云端全部数据、退出登录并入清除组）；同名同图标（设备管理 devices_outlined、文件管理 folder_outlined、导出 file_upload_outlined 与三点菜单一致，导入 file_download_outlined 成对，扫码 center_focus_weak，复制 content_copy_outlined，分享 share_outlined）；清除设备记录改选设备逐台清消息记录（DB clearDeviceRecords 按 sender/target）；导出先确认弹窗（条数+文件名）→ backup_日期_流水号.json（流水号按日持久化递增）→ App 内分享面板（widgets/common/share_sheet.dart 预览卡+保存到文件/复制路径/分享到其他应用，玻璃毛玻璃；多选文本/文件管理/二维码分享同走面板）；删除类二次确认共用 widgets/common/confirm_dialog.dart 危险按钮红色（设备移除/文件删除/云端大文件/清缓存/清记录/清云端/退出/多选删除/清日志），单条与多选删消息保留撤销 Toast（多选快照可恢复）。原型 Logo 样式行未实现（无 Logo 切换系统）；Toast 样式/语音/图片查看/云端布局留后续块。
 - 界面清单块5 Toast 与语音图片（2026-12-30）：Toast 按 BreezeUI.html 提示示例改柔和浅底+同色边框/图标/字（成功绿/错误红/警告黄/普通灰蓝，深色同色系深底），顶部胶囊滑入，撤销按钮同色实心胶囊大触摸区、带操作至少 5 秒。麦克风 Muse 式：点按进录音状态（胶囊内 ✕ 取消+红点+真实振幅波形+计时+发送），长按麦克风/长按空输入框按住说话（松开发送、上滑取消）；语音气泡波形+秒数（DB v3 files.duration_seconds 落库，旧语音播放器探测）、宽度随时长、播放进度点亮、暂停续播；转文字仅预留 services/local/voice_transcription.dart 接口。图片 App 内查看页 widgets/messages/image_viewer_screen.dart（黑底沉浸、双指/双击缩放、下滑关闭、单击切顶底栏，底部保存相册/分享面板/删除二次确认；主页删除走撤销 Toast，文件管理图片同走查看页）。展开输入恢复原版 breeze-src message_input（底部上滑面板、拖拽条、右侧收起箭头+底部发送、视觉行>3 显示 keyboard_arrow_up、实时同步回主框）。模拟设备种子消息一次性（sim-msg-*，标注【模拟消息】，删后不复活）测多设备瀑布流。云端存储布局未动（块6）。
+- 界面清单块6 云端存储 TG 式+beta 打包（2026-12-30）：云端存储详情重写（screens/settings/cloud_storage_screen.dart，总量环形图按分类分段+分段占比条、已用/10GB 模拟配额标注+剩余+文件数、分类占比图片/视频/音频/文件/其他彩色图标盒+个数+大小+占已用百分比条、大文件按大小排序列表带格式图标/类型/大小/上传时间/来源设备（设备表映射、本机标注）/删除二次确认、默认前 20 可展开全部、清理大文件入口按钮滚动定位、查看全部文件跳文件管理）；版本号 0.1.0-beta.1+1（设置页显示 0.1.0-beta.1），workflow Release tag 改 v{display_version}（不带 +build）且版本含 - 自动 prerelease 预发布。

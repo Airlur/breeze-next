@@ -334,7 +334,7 @@ class SettingsScreen extends StatelessWidget {
                   context,
                   icon: Icons.info_outline,
                   title: '版本',
-                  trailingText: '0.1.0+1',
+                  trailingText: '0.1.0-beta.1',
                   showChevron: false,
                 ),
               ],

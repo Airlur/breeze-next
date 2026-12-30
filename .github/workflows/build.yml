@@ -72,10 +72,10 @@ jobs:
       - name: Create or update Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.get_version.outputs.version }}
+          tag_name: v${{ steps.get_version.outputs.display_version }}
           name: Breeze v${{ steps.get_version.outputs.display_version }}
           files: breeze_next-${{ steps.get_version.outputs.display_version }}.apk
           draft: false
-          prerelease: false
+          prerelease: ${{ contains(steps.get_version.outputs.display_version, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
