@@ -1,0 +1,70 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get version from pubspec.yaml
+        id: get_version
+        run: |
+          FULL_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //' | xargs)
+          VERSION=$(echo $FULL_VERSION | cut -d'+' -f1)
+          echo "version=$FULL_VERSION" >> $GITHUB_OUTPUT
+          echo "display_version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build APK (release, debug signing fallback)
+        run: flutter build apk --release
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK=$(find build/app/outputs/flutter-apk -name '*.apk' | head -n 1)
+          echo "Found: $APK"
+          cp "$APK" "breeze_next-${{ steps.get_version.outputs.display_version }}.apk"
+          ls -lh breeze_next-*.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: breeze_next-${{ steps.get_version.outputs.display_version }}
+          path: breeze_next-${{ steps.get_version.outputs.display_version }}.apk
+
+      - name: Create or update Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.get_version.outputs.version }}
+          name: Breeze v${{ steps.get_version.outputs.display_version }}
+          files: breeze_next-${{ steps.get_version.outputs.display_version }}.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

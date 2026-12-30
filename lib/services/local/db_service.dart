@@ -1,0 +1,197 @@
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+import '../../models/message.dart';
+import '../../models/file.dart';
+import '../../models/device.dart';
+import '../../utils/logger.dart';
+
+/// SQLite 本地数据库：messages / files / devices 三表
+class DBService {
+  static final DBService _instance = DBService._internal();
+  factory DBService() => _instance;
+  DBService._internal();
+
+  static Database? _db;
+  static const String dbName = 'chat.db';
+  static const int dbVersion = 2;
+
+  Future<Database> get database async {
+    if (_db != null) return _db!;
+    _db = await _initDB();
+    return _db!;
+  }
+
+  Future<Database> _initDB() async {
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, dbName);
+    return openDatabase(
+      path,
+      version: dbVersion,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE messages (
+            id TEXT PRIMARY KEY,
+            content TEXT NOT NULL,
+            type TEXT NOT NULL,
+            sender_device_id TEXT NOT NULL,
+            target_device_id TEXT,
+            timestamp INTEGER NOT NULL,
+            is_encrypted INTEGER NOT NULL DEFAULT 0,
+            is_edited INTEGER NOT NULL DEFAULT 0,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE files (
+            id TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mime_type TEXT NOT NULL,
+            uploaded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE devices (
+            id TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            device_name TEXT NOT NULL,
+            device_type TEXT NOT NULL,
+            is_master INTEGER NOT NULL DEFAULT 0,
+            is_online INTEGER NOT NULL DEFAULT 0,
+            last_active TEXT,
+            created_at TEXT NOT NULL
+          )
+        ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // v1 -> v2：新增 target_device_id / is_online，容错处理已存在列
+        if (oldVersion < 2) {
+          try {
+            await db.execute(
+                'ALTER TABLE messages ADD COLUMN target_device_id TEXT');
+          } catch (e) {
+            AppLogger.warning('迁移 messages.target_device_id 跳过: $e');
+          }
+          try {
+            await db.execute(
+                'ALTER TABLE devices ADD COLUMN is_online INTEGER NOT NULL DEFAULT 0');
+          } catch (e) {
+            AppLogger.warning('迁移 devices.is_online 跳过: $e');
+          }
+        }
+      },
+    );
+  }
+
+  // ---------- 消息 ----------
+  Future<void> insertMessage(Message message,
+      {bool ignoreConflict = false}) async {
+    final db = await database;
+    await db.insert(
+      'messages',
+      message.toMap(),
+      conflictAlgorithm:
+          ignoreConflict ? ConflictAlgorithm.ignore : ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Message>> getAllMessages() async {
+    final db = await database;
+    final maps = await db.query('messages', orderBy: 'timestamp ASC');
+    return maps.map(Message.fromMap).toList();
+  }
+
+  Future<void> deleteMessage(String id) async {
+    final db = await database;
+    await db.delete('messages', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> updateMessage(Message message) async {
+    final db = await database;
+    await db.update('messages', message.toMap(),
+        where: 'id = ?', whereArgs: [message.id]);
+  }
+
+  Future<void> clearAllMessages() async {
+    final db = await database;
+    await db.delete('messages');
+  }
+
+  // ---------- 文件 ----------
+  Future<void> insertFile(FileModel file, {bool ignoreConflict = false}) async {
+    final db = await database;
+    await db.insert(
+      'files',
+      file.toMap(),
+      conflictAlgorithm:
+          ignoreConflict ? ConflictAlgorithm.ignore : ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<FileModel?> getFile(String id) async {
+    final db = await database;
+    final maps = await db.query('files', where: 'id = ?', whereArgs: [id]);
+    if (maps.isEmpty) return null;
+    return FileModel.fromMap(maps.first);
+  }
+
+  Future<List<FileModel>> getAllFiles() async {
+    final db = await database;
+    final maps = await db.query('files', orderBy: 'created_at DESC');
+    return maps.map(FileModel.fromMap).toList();
+  }
+
+  Future<void> deleteFile(String id) async {
+    final db = await database;
+    await db.delete('files', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> clearAllFiles() async {
+    final db = await database;
+    await db.delete('files');
+  }
+
+  // ---------- 设备 ----------
+  Future<void> insertDevice(Device device, {bool ignoreConflict = false}) async {
+    final db = await database;
+    await db.insert(
+      'devices',
+      device.toMap(),
+      conflictAlgorithm:
+          ignoreConflict ? ConflictAlgorithm.ignore : ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Device?> getDevice(String deviceId) async {
+    final db = await database;
+    final maps =
+        await db.query('devices', where: 'device_id = ?', whereArgs: [deviceId]);
+    if (maps.isEmpty) return null;
+    return Device.fromMap(maps.first);
+  }
+
+  Future<List<Device>> getAllDevices() async {
+    final db = await database;
+    final maps = await db.query('devices', orderBy: 'created_at ASC');
+    return maps.map(Device.fromMap).toList();
+  }
+
+  Future<void> deleteDevice(String id) async {
+    final db = await database;
+    await db.delete('devices', where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// 清除设备记录（保留本机 deviceId 对应记录由调用方决定）
+  Future<void> clearDevices({String? keepDeviceId}) async {
+    final db = await database;
+    if (keepDeviceId == null) {
+      await db.delete('devices');
+    } else {
+      await db.delete('devices',
+          where: 'device_id != ?', whereArgs: [keepDeviceId]);
+    }
+  }
+}
