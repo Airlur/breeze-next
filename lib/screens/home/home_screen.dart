@@ -19,6 +19,7 @@ import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/export_flow.dart';
 import '../../widgets/common/share_sheet.dart';
 import '../../widgets/common/toast.dart';
+import '../../widgets/messages/image_viewer_screen.dart';
 import '../../widgets/messages/message_bubble.dart';
 import '../qr_scan/qr_screen.dart';
 import '../qr_scan/scan_screen.dart';
@@ -42,10 +43,20 @@ class _HomeScreenState extends State<HomeScreen> {
   final AudioRecorder _recorder = AudioRecorder();
 
   bool _searchOpen = false;
+  // 录音（块5 Muse 式）：点麦克风进录音状态（波形+计时，可取消/停止发送）；
+  // 长按麦克风或长按空输入框为按住说话，松开发送、上滑取消。
   bool _recording = false;
+  bool _holdRecording = false;
+  bool _holdActive = false;
+  bool _holdCancelArmed = false;
   int _recordSeconds = 0;
   Timer? _recordTimer;
+  Timer? _holdTimer;
+  Offset? _holdStartPos;
+  DateTime? _recordStartedAt;
   String? _recordPath;
+  StreamSubscription<Amplitude>? _ampSub;
+  List<double> _waveLevels = List<double>.filled(28, 0.12);
   /// @ 设备列表浮层是否打开（输入框上方，原型 .mentionpop）
   bool _mentionPopOpen = false;
 
@@ -86,6 +97,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchController.dispose();
     _inputFocus.dispose();
     _recordTimer?.cancel();
+    _holdTimer?.cancel();
+    _ampSub?.cancel();
     _recorder.dispose();
     super.dispose();
   }
@@ -389,21 +402,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // ---------- 录音 ----------
+  // ---------- 录音（块5） ----------
+  /// 点麦克风：进录音状态 / 录音中点发送按钮结束（见输入胶囊）
   Future<void> _toggleRecord() async {
     if (_recording) {
       await _stopAndSendRecord();
       return;
     }
+    await _startRecord(hold: false);
+  }
+
+  Future<void> _startRecord({required bool hold}) async {
+    if (_recording) return;
     final PermissionStatus status = await Permission.microphone.request();
     if (!mounted) return;
     if (!status.isGranted) {
       Toast.warning(context, '需要麦克风权限才能录音');
+      _holdActive = false;
       return;
     }
     try {
       if (!await _recorder.hasPermission()) {
         if (mounted) Toast.warning(context, '需要麦克风权限才能录音');
+        _holdActive = false;
         return;
       }
       final Directory docs = await getApplicationDocumentsDirectory();
@@ -414,30 +435,80 @@ class _HomeScreenState extends State<HomeScreen> {
         path: _recordPath!,
       );
       if (!mounted) return;
+      _inputFocus.unfocus();
       setState(() {
         _recording = true;
+        _holdRecording = hold;
+        _holdCancelArmed = false;
         _recordSeconds = 0;
+        _recordStartedAt = DateTime.now();
+        _waveLevels = List<double>.filled(28, 0.12);
       });
-      _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _recordSeconds++);
+      _recordTimer?.cancel();
+      _recordTimer =
+          Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (!mounted || _recordStartedAt == null) return;
+        final int sec =
+            DateTime.now().difference(_recordStartedAt!).inSeconds;
+        if (sec != _recordSeconds) setState(() => _recordSeconds = sec);
       });
+      // 真实振幅驱动波形（dBFS 约 -60~0，归一化到 0.08~1）
+      _ampSub?.cancel();
+      _ampSub = _recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 120))
+          .listen((amp) {
+        if (!mounted) return;
+        final double level =
+            ((amp.current + 60) / 55).clamp(0.08, 1.0).toDouble();
+        setState(() {
+          _waveLevels = [..._waveLevels.skip(1), level];
+        });
+      });
+      // 按住说话时手指已松开（权限弹窗等拖慢启动）：立即按松手意图收尾
+      if (hold && !_holdActive) {
+        if (_holdCancelArmed) {
+          await _cancelRecord();
+        } else {
+          await _stopAndSendRecord();
+        }
+      }
     } catch (e) {
+      _holdActive = false;
       if (mounted) Toast.error(context, '录音启动失败：$e');
     }
   }
 
-  Future<void> _stopAndSendRecord() async {
+  void _teardownRecordUi() {
     _recordTimer?.cancel();
+    _ampSub?.cancel();
+    _ampSub = null;
+    if (mounted) {
+      setState(() {
+        _recording = false;
+        _holdRecording = false;
+        _holdCancelArmed = false;
+      });
+    }
+  }
+
+  Future<void> _stopAndSendRecord() async {
+    if (!_recording) return;
+    final int seconds = _recordStartedAt == null
+        ? _recordSeconds
+        : DateTime.now().difference(_recordStartedAt!).inSeconds;
     final String? path = await _recorder.stop();
+    _teardownRecordUi();
     if (!mounted) return;
-    setState(() => _recording = false);
     final String? sendPath = path ?? _recordPath;
     if (sendPath == null || !File(sendPath).existsSync()) {
       Toast.warning(context, '录音文件不存在');
       return;
     }
-    if (_recordSeconds < 1) {
+    if (seconds < 1) {
       Toast.warning(context, '录音太短');
+      try {
+        await File(sendPath).delete();
+      } catch (_) {}
       return;
     }
     await context.read<HomeController>().sendFileMessage(
@@ -446,6 +517,7 @@ class _HomeScreenState extends State<HomeScreen> {
           type: 'voice',
           displayName:
               '语音_${DateTime.now().millisecondsSinceEpoch}.m4a',
+          durationSeconds: seconds,
         );
     if (!mounted) return;
     if (_mentionDevice != null) setState(() => _mentionDevice = null);
@@ -453,11 +525,42 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _cancelRecord() async {
-    _recordTimer?.cancel();
-    await _recorder.stop();
-    if (!mounted) return;
-    setState(() => _recording = false);
-    Toast.info(context, '录音已取消');
+    if (!_recording) return;
+    final String? path = await _recorder.stop();
+    _teardownRecordUi();
+    final String? deletePath = path ?? _recordPath;
+    if (deletePath != null) {
+      try {
+        await File(deletePath).delete();
+      } catch (_) {}
+    }
+    if (mounted) Toast.info(context, '录音已取消');
+  }
+
+  // 按住说话：长按麦克风 / 长按空输入框，松开发送、上滑取消
+  void _holdStart() {
+    _holdActive = true;
+    _holdCancelArmed = false;
+    _startRecord(hold: true);
+  }
+
+  void _holdMove(double dy) {
+    if (!_holdRecording && !_holdActive) return;
+    final bool armed = dy < -70;
+    if (armed != _holdCancelArmed && mounted) {
+      setState(() => _holdCancelArmed = armed);
+    }
+  }
+
+  void _holdEnd() {
+    final bool wasActive = _holdActive;
+    _holdActive = false;
+    if (!wasActive || !_recording) return;
+    if (_holdCancelArmed) {
+      _cancelRecord();
+    } else {
+      _stopAndSendRecord();
+    }
   }
 
   // ---------- 消息动作 ----------
@@ -722,53 +825,152 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// 超行展开（块5 恢复原版 breeze-src message_input 样式）：
+  /// 底部上滑面板（顶部留状态栏+导航栏高）、顶部拖拽条、大输入区，
+  /// 右侧栏顶部收起箭头（keyboard_arrow_down）、底部发送；
+  /// 发送按钮与主输入胶囊一致（黑/白圆 + 上箭头），面板面走玻璃/实色主题。
+  /// 编辑内容实时同步回主输入框，收起不丢字。
   Future<void> _expandInput() async {
     final textController =
         TextEditingController(text: _inputController.text);
-    final bool? send = await showDialog<bool>(
+    textController.selection =
+        TextSelection.collapsed(offset: textController.text.length);
+    bool canSend = textController.text.trim().isNotEmpty;
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Dialog.fullscreen(
-        child: Scaffold(
-          appBar: AppBar(
-            leading: IconButton(
-              icon: const Icon(Icons.close),
-              onPressed: () => Navigator.pop(ctx, false),
-            ),
-            title: const Text('编辑消息'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('发送'),
-              ),
-            ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final bool dark = Theme.of(ctx).brightness == Brightness.dark;
+        return Padding(
+          padding: EdgeInsets.only(
+            top: MediaQuery.of(ctx).padding.top + kToolbarHeight,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom,
           ),
-          body: Padding(
-            padding: const EdgeInsets.all(16),
-            child: TextField(
-              controller: textController,
-              autofocus: true,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              decoration: const InputDecoration(
-                hintText: '输入消息…',
-                border: InputBorder.none,
-                filled: false,
-              ),
+          child: GlassSurface(
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(20)),
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+            child: StatefulBuilder(
+              builder: (ctx, setSheetState) {
+                return Column(
+                  children: [
+                    // 顶部拖拽条（原版）
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: dark ? Colors.white24 : Colors.grey[300],
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: textController,
+                              maxLines: null,
+                              expands: true,
+                              autofocus: true,
+                              textAlignVertical: TextAlignVertical.top,
+                              style: TextStyle(
+                                fontSize: 15,
+                                height: 1.35,
+                                color: dark
+                                    ? Colors.white
+                                    : const Color(0xFF101828),
+                              ),
+                              decoration: InputDecoration(
+                                hintText: '随手记点什么…（输入 @ 定向设备）',
+                                hintStyle: TextStyle(
+                                  fontSize: 15,
+                                  color: dark
+                                      ? Colors.white60
+                                      : const Color(0xFF5B6472),
+                                ),
+                                border: InputBorder.none,
+                                filled: false,
+                              ),
+                              onChanged: (text) {
+                                // 实时同步回主输入框（原版 onSyncBack）
+                                _inputController.text = text;
+                                _inputController.selection =
+                                    TextSelection.collapsed(
+                                        offset: text.length);
+                                setSheetState(() =>
+                                    canSend = text.trim().isNotEmpty);
+                              },
+                            ),
+                          ),
+                          // 右侧按钮栏：顶部收起、底部发送（原版布局）
+                          Column(
+                            mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                            children: [
+                              IconButton(
+                                icon: Icon(Icons.keyboard_arrow_down,
+                                    color: dark
+                                        ? Colors.white
+                                        : Colors.black87),
+                                tooltip: '收起',
+                                iconSize: 28,
+                                onPressed: () => Navigator.pop(ctx),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(bottom: 16),
+                                child: GestureDetector(
+                                  onTap: canSend
+                                      ? () async {
+                                          Navigator.pop(ctx);
+                                          await _sendText();
+                                        }
+                                      : null,
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: canSend
+                                          ? (dark
+                                              ? Colors.white
+                                              : Colors.black)
+                                          : (dark
+                                              ? Colors.white24
+                                              : Colors.black12),
+                                    ),
+                                    child: Icon(
+                                      Icons.arrow_upward,
+                                      color: canSend
+                                          ? (dark
+                                              ? Colors.black
+                                              : Colors.white)
+                                          : Colors.grey,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
-    if (!mounted) {
-      textController.dispose();
-      return;
-    }
-    _inputController.text = textController.text;
-    _inputController.selection =
-        TextSelection.collapsed(offset: _inputController.text.length);
     textController.dispose();
-    if (send == true) await _sendText();
+    if (mounted) _inputFocus.requestFocus();
   }
 
   // ---------- 构建 ----------
@@ -1250,6 +1452,18 @@ class _HomeScreenState extends State<HomeScreen> {
           : controller.deviceNameOf(message.targetDeviceId!),
       avatarCircle: settings.avatarCircle,
       file: message.isFile ? controller.fileCache[message.content] : null,
+      // 图片进 App 内查看页（块5）；查看页删除走消息删除+撤销 Toast
+      onOpenImage: (msg, file) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ImageViewerScreen(
+              file: file,
+              onDelete: () => _deleteWithUndo(msg),
+            ),
+          ),
+        );
+      },
       multiMode: _multiMode,
       selected: _selected.contains(message.id),
       onTap: _multiMode
@@ -1472,149 +1686,270 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _inputArea(HomeController controller, AppSettings settings) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    final int lineCount = '\n'.allMatches(_inputController.text).length + 1;
-    final bool showExpand =
-        lineCount > 3 || _inputController.text.length > 140;
+    // 超行判断恢复原版：视觉行数 >3 或回车 >=3 才显示展开箭头
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: _inputController.text,
+        style: const TextStyle(fontSize: 15, height: 1.35),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(
+        maxWidth: (MediaQuery.of(context).size.width - 200)
+            .clamp(80.0, double.infinity));
+    final bool showExpand = painter.computeLineMetrics().length > 3 ||
+        '\n'.allMatches(_inputController.text).length >= 3;
+    painter.dispose();
 
     return SafeArea(
       top: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 发送目标小字提示（原型 .target），@ 时标注定向；不再有底部整行标签
+          // 发送目标小字提示（原型 .target），@ 时标注定向；录音时换成操作提示
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                _mentionDevice != null
-                    ? '发送到：${_mentionDevice!.deviceName}（@ 定向）'
-                    : '发送到：${_targetLabel(controller, settings)}',
+                _recording
+                    ? (_holdRecording
+                        ? (_holdCancelArmed
+                            ? '松手取消发送'
+                            : '松开发送，上滑取消')
+                        : '录音中，点右侧按钮发送，✕ 取消')
+                    : (_mentionDevice != null
+                        ? '发送到：${_mentionDevice!.deviceName}（@ 定向）'
+                        : '发送到：${_targetLabel(controller, settings)}'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
-                  color: dark ? Colors.white60 : const Color(0xFF475467),
+                  color: _recording && _holdCancelArmed
+                      ? const Color(0xFFDC2626)
+                      : (dark ? Colors.white60 : const Color(0xFF475467)),
                 ),
               ),
             ),
           ),
-          if (_recording)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                children: [
-                  const Icon(Icons.fiber_manual_record,
-                      color: Colors.red, size: 14),
-                  const SizedBox(width: 8),
-                  Text('录音中 ${_recordSeconds}s，点麦克风发送'),
-                  const Spacer(),
-                  TextButton(
-                      onPressed: _cancelRecord, child: const Text('取消')),
-                ],
-              ),
-            ),
-          // 输入胶囊：加号 / 语音 / 发送收进胶囊内部（Muse 式）
+          // 输入胶囊：加号 / 语音 / 发送收进胶囊内部（Muse 式）；
+          // 录音时整条胶囊切换为波形+计时+取消/发送
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             child: GlassCard(
               glass: settings.themeMode.isGlass,
               radius: 30,
               padding: const EdgeInsets.all(7),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  SizedBox(
-                    width: 38,
-                    height: 40,
-                    child: IconButton(
-                      icon: const Icon(Icons.add, size: 24),
-                      tooltip: '附件',
-                      padding: EdgeInsets.zero,
-                      onPressed: _openAttachmentSheet,
-                    ),
-                  ),
-                  if (_mentionDevice != null) ...[
-                    _mentionTag(settings),
-                    const SizedBox(width: 2),
-                  ],
-                  Expanded(
-                    child: TextField(
-                      controller: _inputController,
-                      focusNode: _inputFocus,
-                      minLines: 1,
-                      maxLines: 4,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.35,
-                        color:
-                            dark ? Colors.white : const Color(0xFF101828),
-                      ),
-                      decoration: InputDecoration(
-                        hintText: '随手记点什么…（输入 @ 定向设备）',
-                        hintStyle: TextStyle(
-                          fontSize: 15,
-                          color: dark
-                              ? Colors.white60
-                              : const Color(0xFF5B6472),
+              child: _recording
+                  ? _recordingBar(dark)
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        SizedBox(
+                          width: 38,
+                          height: 40,
+                          child: IconButton(
+                            icon: const Icon(Icons.add, size: 24),
+                            tooltip: '附件',
+                            padding: EdgeInsets.zero,
+                            onPressed: _openAttachmentSheet,
+                          ),
                         ),
-                        isDense: true,
-                        filled: false,
-                        border: InputBorder.none,
-                        contentPadding:
-                            const EdgeInsets.fromLTRB(4, 10, 4, 10),
-                      ),
+                        if (_mentionDevice != null) ...[
+                          _mentionTag(settings),
+                          const SizedBox(width: 2),
+                        ],
+                        Expanded(
+                          // 长按空输入框 = 按住说话发语音条（有字时不劫持选字）
+                          child: Listener(
+                            onPointerDown: (event) {
+                              if (_inputController.text.isNotEmpty ||
+                                  _recording) {
+                                return;
+                              }
+                              _holdStartPos = event.position;
+                              _holdTimer?.cancel();
+                              _holdTimer = Timer(
+                                  const Duration(milliseconds: 450), () {
+                                if (_inputController.text.isEmpty) {
+                                  _holdStart();
+                                }
+                              });
+                            },
+                            onPointerMove: (event) {
+                              if (_holdStartPos != null) {
+                                _holdMove(
+                                    event.position.dy - _holdStartPos!.dy);
+                              }
+                            },
+                            onPointerUp: (_) {
+                              _holdTimer?.cancel();
+                              _holdStartPos = null;
+                              _holdEnd();
+                            },
+                            onPointerCancel: (_) {
+                              _holdTimer?.cancel();
+                              _holdStartPos = null;
+                              _holdEnd();
+                            },
+                            child: TextField(
+                              controller: _inputController,
+                              focusNode: _inputFocus,
+                              minLines: 1,
+                              maxLines: 4,
+                              style: TextStyle(
+                                fontSize: 15,
+                                height: 1.35,
+                                color: dark
+                                    ? Colors.white
+                                    : const Color(0xFF101828),
+                              ),
+                              decoration: InputDecoration(
+                                hintText: '随手记点什么…（输入 @ 定向设备）',
+                                hintStyle: TextStyle(
+                                  fontSize: 15,
+                                  color: dark
+                                      ? Colors.white60
+                                      : const Color(0xFF5B6472),
+                                ),
+                                isDense: true,
+                                filled: false,
+                                border: InputBorder.none,
+                                contentPadding:
+                                    const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (showExpand)
+                          SizedBox(
+                            width: 34,
+                            height: 40,
+                            child: IconButton(
+                              icon: const Icon(Icons.keyboard_arrow_up,
+                                  size: 26),
+                              tooltip: '展开输入',
+                              padding: EdgeInsets.zero,
+                              onPressed: _expandInput,
+                            ),
+                          ),
+                        // 麦克风：点按进录音状态，长按按住说话
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _toggleRecord,
+                          onLongPressStart: (_) => _holdStart(),
+                          onLongPressMoveUpdate: (details) =>
+                              _holdMove(details.offsetFromOrigin.dy),
+                          onLongPressEnd: (_) => _holdEnd(),
+                          onLongPressCancel: _holdEnd,
+                          child: const SizedBox(
+                            width: 38,
+                            height: 40,
+                            child: Icon(Icons.mic_outlined, size: 22),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: _sendText,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: dark ? Colors.white : Colors.black,
+                            ),
+                            child: Icon(
+                              Icons.arrow_upward,
+                              color: dark ? Colors.black : Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  if (showExpand)
-                    SizedBox(
-                      width: 34,
-                      height: 40,
-                      child: IconButton(
-                        icon: const Icon(Icons.open_in_full, size: 18),
-                        tooltip: '全屏输入',
-                        padding: EdgeInsets.zero,
-                        onPressed: _expandInput,
-                      ),
-                    ),
-                  SizedBox(
-                    width: 38,
-                    height: 40,
-                    child: IconButton(
-                      icon: Icon(
-                        _recording
-                            ? Icons.stop_circle_outlined
-                            : Icons.mic_outlined,
-                        size: 22,
-                        color: _recording ? Colors.red : null,
-                      ),
-                      tooltip: _recording ? '停止并发送语音' : '语音',
-                      padding: EdgeInsets.zero,
-                      onPressed: _toggleRecord,
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: _sendText,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: dark ? Colors.white : Colors.black,
-                      ),
-                      child: Icon(
-                        Icons.arrow_upward,
-                        color: dark ? Colors.black : Colors.white,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  /// 录音状态胶囊内容（块5 Muse 式）：✕ 取消 + 红点 + 实时波形 + 计时 + 发送
+  Widget _recordingBar(bool dark) {
+    final Color fg = dark ? Colors.white : const Color(0xFF101828);
+    final Color barColor =
+        _holdCancelArmed ? const Color(0xFFDC2626) : fg;
+    final String timer =
+        '${_recordSeconds ~/ 60}:${(_recordSeconds % 60).toString().padLeft(2, '0')}';
+    return Row(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _cancelRecord,
+          child: SizedBox(
+            width: 38,
+            height: 40,
+            child: Icon(Icons.close, size: 22, color: fg),
+          ),
+        ),
+        Container(
+          width: 9,
+          height: 9,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Color(0xFFEF4444),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: SizedBox(
+            height: 32,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                for (final double level in _waveLevels)
+                  Expanded(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 110),
+                      height: 4 + level * 26,
+                      margin: const EdgeInsets.symmetric(horizontal: 1.1),
+                      decoration: BoxDecoration(
+                        color: barColor.withValues(alpha: 0.75),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          timer,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: _holdCancelArmed ? const Color(0xFFDC2626) : fg,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(width: 10),
+        // 停止并发送（与主发送按钮同风格）
+        GestureDetector(
+          onTap: _stopAndSendRecord,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dark ? Colors.white : Colors.black,
+            ),
+            child: Icon(
+              Icons.arrow_upward,
+              color: dark ? Colors.black : Colors.white,
+              size: 20,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

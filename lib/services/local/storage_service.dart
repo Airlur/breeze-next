@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../utils/logger.dart';
 import '../../models/device.dart';
+import '../../models/message.dart';
 import './db_service.dart';
 
 /// 本地存储：本机设备信息、文件目录、缓存清理、模拟设备种子
@@ -69,6 +70,7 @@ class StorageService {
         ));
       }
       await seedSimulatedDevices();
+      await seedSimulatedMessages();
     } catch (e, stackTrace) {
       AppLogger.error('初始化设备信息失败', e, stackTrace);
     }
@@ -110,6 +112,60 @@ class StorageService {
     for (final d in seeds) {
       await _db.insertDevice(d, ignoreConflict: true);
     }
+  }
+
+  /// 模拟设备种子消息（块5）：其他模拟设备发的左对齐灰气泡，
+  /// 用来测多设备瀑布流；内容明确标注模拟，不伪造真实同步。
+  /// 只种一次（SharedPreferences 标记），用户删掉后不会复活。
+  Future<void> seedSimulatedMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('sim_messages_seeded_v1') == true) return;
+    final devices = await _db.getAllDevices();
+    final Set<String> simIds = devices
+        .where((d) => d.deviceId.startsWith('sim-'))
+        .map((d) => d.deviceId)
+        .toSet();
+    if (simIds.isEmpty) return;
+    final DateTime now = DateTime.now();
+    final List<(String, String, Duration)> seeds = [
+      (
+        'sim-macbook',
+        '【模拟消息】这条来自 MacBook（模拟），用来看多设备消息排在一起的效果。',
+        const Duration(hours: 3, minutes: 12),
+      ),
+      (
+        'sim-windows-pc',
+        '【模拟消息】Windows 电脑（模拟）发来的：左对齐灰气泡就是其他设备的样子。',
+        const Duration(hours: 2, minutes: 5),
+      ),
+      (
+        'sim-tablet',
+        '【模拟消息】平板（模拟）也来一条，真实同步接入后这里会是真设备消息。',
+        const Duration(minutes: 38),
+      ),
+      (
+        'sim-windows-pc',
+        '【模拟消息】长按我的头像可以 @ 这台模拟设备，双击头像切换发送目标。',
+        const Duration(minutes: 9),
+      ),
+    ];
+    int i = 0;
+    for (final (String deviceId, String content, Duration ago) in seeds) {
+      i++;
+      if (!simIds.contains(deviceId)) continue;
+      await _db.insertMessage(
+        Message(
+          id: 'sim-msg-$i',
+          content: content,
+          type: 'text',
+          senderDeviceId: deviceId,
+          timestamp: now.subtract(ago),
+          createdAt: now.subtract(ago),
+        ),
+        ignoreConflict: true,
+      );
+    }
+    await prefs.setBool('sim_messages_seeded_v1', true);
   }
 
   /// 把外部文件复制进应用文件目录，返回新路径（重名自动加后缀）

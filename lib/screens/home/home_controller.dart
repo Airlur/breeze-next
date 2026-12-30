@@ -114,6 +114,7 @@ class HomeController extends ChangeNotifier {
     String? targetDeviceId,
     String type = 'file',
     String? displayName,
+    int? durationSeconds,
   }) async {
     final File source = File(sourcePath);
     final String filename = displayName ?? sourcePath.split('/').last;
@@ -130,6 +131,7 @@ class HomeController extends ChangeNotifier {
       size: size,
       mimeType: mime,
       uploadedBy: selfDeviceId,
+      durationSeconds: durationSeconds,
     ));
     await _db.insertMessage(Message(
       content: fileId,

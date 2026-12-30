@@ -9,6 +9,7 @@ import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/file_type_icon.dart';
 import '../../widgets/common/share_sheet.dart';
 import '../../widgets/common/toast.dart';
+import '../../widgets/messages/image_viewer_screen.dart';
 import '../home/home_controller.dart';
 
 /// 文件管理：搜索、格式图标、删除、存储条（本地真实数据）
@@ -56,14 +57,16 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
     return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
-  Future<void> _delete(FileModel f) async {
-    final bool ok = await showConfirmDialog(
-      context,
-      title: '删除文件',
-      content: '确定删除「${f.filename}」吗？本地文件将一并删除。',
-      confirmText: '删除',
-    );
-    if (!ok || !mounted) return;
+  Future<void> _delete(FileModel f, {bool confirm = true}) async {
+    if (confirm) {
+      final bool ok = await showConfirmDialog(
+        context,
+        title: '删除文件',
+        content: '确定删除「${f.filename}」吗？本地文件将一并删除。',
+        confirmText: '删除',
+      );
+      if (!ok || !mounted) return;
+    }
     await StorageService().deleteFile(f.url);
     await DBService().deleteFile(f.id);
     if (!mounted) return;
@@ -171,6 +174,21 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
                               onTap: () async {
                                 if (!exists) {
                                   Toast.warning(context, '本地文件不存在');
+                                  return;
+                                }
+                                // 图片走 App 内查看页（块5），其余文件系统打开
+                                if (f.isImage) {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ImageViewerScreen(
+                                        file: f,
+                                        // 查看页已二次确认，这里直接删
+                                        onDelete: () =>
+                                            _delete(f, confirm: false),
+                                      ),
+                                    ),
+                                  );
                                   return;
                                 }
                                 final result = await OpenFilex.open(f.url);

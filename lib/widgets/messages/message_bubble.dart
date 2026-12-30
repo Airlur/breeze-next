@@ -8,6 +8,7 @@ import '../../models/file.dart';
 import '../../models/message.dart';
 import '../common/file_type_icon.dart';
 import '../common/toast.dart';
+import 'image_viewer_screen.dart';
 
 /// 单条消息：自己右对齐、其他设备左对齐，含头像/设备名/时间
 class MessageBubble extends StatelessWidget {
@@ -25,6 +26,9 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onAvatarDoubleTap;
   final VoidCallback? onAvatarLongPress;
 
+  /// 点图片打开 App 内查看页（块5，含删除撤销由主页接线）；为空时气泡自己打开（无删除）
+  final void Function(Message message, FileModel file)? onOpenImage;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -40,6 +44,7 @@ class MessageBubble extends StatelessWidget {
     this.onLongPressStart,
     this.onAvatarDoubleTap,
     this.onAvatarLongPress,
+    this.onOpenImage,
   });
 
   @override
@@ -204,13 +209,28 @@ class MessageBubble extends StatelessWidget {
       return ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: GestureDetector(
-          onTap: () => _openFile(context, f),
-          child: Image.file(
-            File(f.url),
-            width: 220,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) =>
-                _fileCard(context, dark, f.filename, f.formattedSize),
+          onTap: () {
+            if (multiMode) {
+              onTap?.call();
+            } else if (onOpenImage != null) {
+              onOpenImage!(message, f);
+            } else {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => ImageViewerScreen(file: f)),
+              );
+            }
+          },
+          child: Hero(
+            tag: 'image_${f.id}',
+            child: Image.file(
+              File(f.url),
+              width: 220,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  _fileCard(context, dark, f.filename, f.formattedSize),
+            ),
           ),
         ),
       );
@@ -338,7 +358,10 @@ class _LinkTextState extends State<_LinkText> {
   }
 }
 
-/// 语音气泡：点击播放/暂停
+/// 语音气泡（块5）：波形 + 秒数（不显示文件大小），点击播放/暂停（暂停可续播），
+/// 播放进度在波形上点亮。时长优先用落库的 durationSeconds，
+/// 旧语音/音频附件无时长时用播放器探测。
+/// 转文字接口见 services/local/voice_transcription.dart（本块不做转写）。
 class _VoiceBubble extends StatefulWidget {
   final FileModel file;
   final bool isSelf;
@@ -351,13 +374,43 @@ class _VoiceBubble extends StatefulWidget {
 class _VoiceBubbleState extends State<_VoiceBubble> {
   final AudioPlayer _player = AudioPlayer();
   bool _playing = false;
+  bool _started = false;
+  Duration _position = Duration.zero;
+  Duration? _duration;
+
+  int? get _seconds =>
+      widget.file.durationSeconds ?? _duration?.inSeconds;
 
   @override
   void initState() {
     super.initState();
     _player.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _playing = false);
+      if (mounted) {
+        setState(() {
+          _playing = false;
+          _started = false;
+          _position = Duration.zero;
+        });
+      }
     });
+    _player.onPositionChanged.listen((pos) {
+      if (mounted) setState(() => _position = pos);
+    });
+    _player.onDurationChanged.listen((dur) {
+      if (mounted) setState(() => _duration = dur);
+    });
+    if (widget.file.durationSeconds == null) _probeDuration();
+  }
+
+  Future<void> _probeDuration() async {
+    try {
+      if (!File(widget.file.url).existsSync()) return;
+      await _player.setSource(DeviceFileSource(widget.file.url));
+      final Duration? dur = await _player.getDuration();
+      if (mounted && dur != null) setState(() => _duration = dur);
+    } catch (_) {
+      // 探测失败就只显示「语音」，不打扰用户
+    }
   }
 
   @override
@@ -376,7 +429,12 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
           if (mounted) Toast.warning(context, '语音文件不存在');
           return;
         }
-        await _player.play(DeviceFileSource(widget.file.url));
+        if (_started) {
+          await _player.resume();
+        } else {
+          await _player.play(DeviceFileSource(widget.file.url));
+          _started = true;
+        }
         if (mounted) setState(() => _playing = true);
       }
     } catch (e) {
@@ -384,45 +442,80 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
     }
   }
 
+  String get _secondsLabel {
+    final int? sec = _seconds;
+    if (sec == null) return '语音';
+    if (sec < 60) return '$sec"';
+    return "${sec ~/ 60}'${(sec % 60).toString().padLeft(2, '0')}\"";
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    // 与文本气泡一致：统一灰底
+    // 与文本气泡一致：统一灰底（自己/他人同色，左对齐灰气泡）
     final Color bg = MessageBubble.bubbleColor(context, dark);
     final Color fg = dark ? Colors.white : const Color(0xFF111111);
+    final int sec = _seconds ?? 6;
+    // 气泡宽度随时长伸缩（微信式），封顶避免占满屏
+    final double width = (150 + sec * 4).clamp(150, 240).toDouble();
+    const int barCount = 18;
+    final double progress = _duration == null ||
+            _duration!.inMilliseconds == 0
+        ? 0
+        : (_position.inMilliseconds / _duration!.inMilliseconds)
+            .clamp(0.0, 1.0);
+    // 波形高度由文件名稳定生成，同一条语音每次长得一样
+    final int seed = widget.file.filename.hashCode;
     return GestureDetector(
       onTap: _toggle,
       child: Container(
-        width: 180,
+        width: width,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: bg,
           border: Border.all(color: MessageBubble.bubbleBorder(dark)),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(widget.isSelf ? 18 : 6),
+            topRight: Radius.circular(widget.isSelf ? 6 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
+          ),
         ),
         child: Row(
           children: [
-            Icon(_playing ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                color: fg, size: 26),
+            Icon(
+                _playing
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline,
+                color: fg,
+                size: 26),
             const SizedBox(width: 10),
             Expanded(
               child: Row(
-                children: List.generate(
-                  14,
-                  (i) => Container(
-                    width: 3,
-                    height: 8 + (i % 4) * 4.0,
-                    margin: const EdgeInsets.only(right: 3),
-                    decoration: BoxDecoration(
-                      color: fg.withValues(alpha: _playing ? 0.9 : 0.45),
-                      borderRadius: BorderRadius.circular(2),
+                children: List.generate(barCount, (i) {
+                  final int h = 6 + ((seed >> (i % 12)) + i * 7) % 16;
+                  final bool lit = _playing || _started
+                      ? i / barCount <= progress
+                      : false;
+                  return Expanded(
+                    child: Container(
+                      height: h.toDouble(),
+                      margin: const EdgeInsets.symmetric(horizontal: 1.2),
+                      decoration: BoxDecoration(
+                        color: fg.withValues(alpha: lit ? 0.95 : 0.40),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                }),
               ),
             ),
-            Text(widget.file.formattedSize,
-                style: TextStyle(fontSize: 11, color: fg.withValues(alpha: 0.7))),
+            const SizedBox(width: 10),
+            Text(_secondsLabel,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: fg.withValues(alpha: 0.75))),
           ],
         ),
       ),

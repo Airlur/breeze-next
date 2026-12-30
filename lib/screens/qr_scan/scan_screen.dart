@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../utils/logger.dart';
 import '../../utils/permission_util.dart';
 import '../../utils/mlkit_utils.dart';
+import '../../widgets/common/toast.dart';
 import 'ocr_crop_screen.dart'; // 引入新页面
 
 enum ScanMode { qrCode, ocr }
@@ -505,13 +506,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
 
   void _showError(String message) {
      if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    Toast.error(context, message);
   }
 
   Future<void> _ensureCameraPermission() async {

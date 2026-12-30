@@ -13,7 +13,7 @@ class DBService {
 
   static Database? _db;
   static const String dbName = 'chat.db';
-  static const int dbVersion = 2;
+  static const int dbVersion = 3;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -50,7 +50,8 @@ class DBService {
             size INTEGER NOT NULL,
             mime_type TEXT NOT NULL,
             uploaded_by TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            duration_seconds INTEGER
           )
         ''');
         await db.execute('''
@@ -80,6 +81,15 @@ class DBService {
                 'ALTER TABLE devices ADD COLUMN is_online INTEGER NOT NULL DEFAULT 0');
           } catch (e) {
             AppLogger.warning('迁移 devices.is_online 跳过: $e');
+          }
+        }
+        // v2 -> v3：files.duration_seconds（语音时长，块5）
+        if (oldVersion < 3) {
+          try {
+            await db.execute(
+                'ALTER TABLE files ADD COLUMN duration_seconds INTEGER');
+          } catch (e) {
+            AppLogger.warning('迁移 files.duration_seconds 跳过: $e');
           }
         }
       },

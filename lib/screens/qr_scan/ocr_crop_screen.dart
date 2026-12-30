@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image/image.dart' as img;
+import '../../widgets/common/toast.dart';
 
 class OcrCropScreen extends StatefulWidget {
   final String imagePath;
@@ -167,7 +168,7 @@ class _OcrCropScreenState extends State<OcrCropScreen> {
                           GestureDetector(
                             onTap: () {
                               Clipboard.setData(ClipboardData(text: _ocrResultText));
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制')));
+                              Toast.success(context, '已复制');
                             },
                             child: const Icon(Icons.content_copy_outlined, size: 20, color: Colors.blue),
                           ),
