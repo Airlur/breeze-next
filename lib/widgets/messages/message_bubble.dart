@@ -155,29 +155,36 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  /// 气泡底色：自己与他人统一灰底（块1，去掉黑底白字）；
+  /// 玻璃主题下卡片色为半透明，沿用它以保留透光感。
+  static Color bubbleColor(BuildContext context, bool dark) {
+    final Color? card = Theme.of(context).cardTheme.color;
+    if (card != null && card.a < 0.99) return card;
+    return dark ? const Color(0xFF26262B) : const Color(0xFFEEF0F3);
+  }
+
+  static Color bubbleBorder(bool dark) => dark
+      ? Colors.white.withValues(alpha: 0.08)
+      : Colors.black.withValues(alpha: 0.04);
+
   Widget _content(BuildContext context, bool dark) {
     if (message.isText) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
         decoration: BoxDecoration(
-          color: isSelf
-              ? (dark ? Colors.white : Colors.black87)
-              : Theme.of(context).cardTheme.color ??
-                  (dark ? const Color(0xFF1C1C1E) : Colors.white),
+          color: bubbleColor(context, dark),
+          border: Border.all(color: bubbleBorder(dark)),
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isSelf ? 16 : 4),
-            bottomRight: Radius.circular(isSelf ? 4 : 16),
+            topLeft: Radius.circular(isSelf ? 18 : 6),
+            topRight: Radius.circular(isSelf ? 6 : 18),
+            bottomLeft: const Radius.circular(18),
+            bottomRight: const Radius.circular(18),
           ),
         ),
         child: _LinkText(
           text: message.content,
-          color: isSelf
-              ? (dark ? Colors.black87 : Colors.white)
-              : (dark ? Colors.white : Colors.black87),
-          linkColor:
-              isSelf && !dark ? const Color(0xFF9CC8FF) : const Color(0xFF4A90D9),
+          color: dark ? Colors.white : const Color(0xFF111111),
+          linkColor: const Color(0xFF4A90D9),
         ),
       );
     }
@@ -221,9 +228,9 @@ class MessageBubble extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color ??
-            (dark ? const Color(0xFF1C1C1E) : Colors.white),
-        borderRadius: BorderRadius.circular(16),
+        color: bubbleColor(context, dark),
+        border: Border.all(color: bubbleBorder(dark)),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -390,13 +397,9 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   @override
   Widget build(BuildContext context) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    final Color bg = widget.isSelf
-        ? (dark ? Colors.white : Colors.black87)
-        : (Theme.of(context).cardTheme.color ??
-            (dark ? const Color(0xFF1C1C1E) : Colors.white));
-    final Color fg = widget.isSelf
-        ? (dark ? Colors.black87 : Colors.white)
-        : (dark ? Colors.white : Colors.black87);
+    // 与文本气泡一致：统一灰底
+    final Color bg = MessageBubble.bubbleColor(context, dark);
+    final Color fg = dark ? Colors.white : const Color(0xFF111111);
     return GestureDetector(
       onTap: _toggle,
       child: Container(
@@ -404,7 +407,8 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: MessageBubble.bubbleBorder(dark)),
+          borderRadius: BorderRadius.circular(18),
         ),
         child: Row(
           children: [

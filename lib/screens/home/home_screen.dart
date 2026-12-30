@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../config/theme.dart';
 import '../../models/device.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
@@ -539,169 +540,17 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final controller = context.watch<HomeController>();
     final settings = context.watch<AppSettings>();
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
     final List<Message> messages = controller.messages;
     final String initial = settings.account.isNotEmpty
         ? settings.account.substring(0, 1).toUpperCase()
         : 'B';
 
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        titleSpacing: 12,
-        title: _searchOpen
-            ? TextField(
-                controller: _searchController,
-                autofocus: true,
-                onChanged: controller.setSearch,
-                decoration: InputDecoration(
-                  hintText: '搜索消息或文件名',
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.search_outlined, size: 20),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.close, size: 20),
-                    onPressed: () {
-                      _searchController.clear();
-                      controller.setSearch('');
-                      setState(() => _searchOpen = false);
-                    },
-                  ),
-                ),
-              )
-            : Row(
-                children: [
-                  // 左头像：点击进设置，长按切换设备
-                  GestureDetector(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const SettingsScreen()),
-                    ),
-                    onLongPress: _switchTargetDevice,
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: dark ? Colors.white : Colors.black87,
-                        borderRadius: BorderRadius.circular(
-                            settings.avatarCircle ? 19 : 11),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        initial,
-                        style: TextStyle(
-                          color: dark ? Colors.black : Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Breeze',
-                            style: TextStyle(
-                                fontSize: 17, fontWeight: FontWeight.w700)),
-                        Text(
-                          '发送到：${_targetLabel(controller, settings)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: dark ? Colors.white54 : Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-        actions: [
-          if (!_searchOpen)
-            IconButton(
-              icon: const Icon(Icons.search_outlined),
-              tooltip: '搜索',
-              onPressed: () => setState(() => _searchOpen = true),
-            ),
-          IconButton(
-            icon: const Icon(Icons.qr_code_scanner_outlined),
-            tooltip: '扫一扫',
-            onPressed: _openScan,
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            onSelected: (value) async {
-              switch (value) {
-                case 'devices':
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const DeviceManagementScreen()),
-                  );
-                case 'files':
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const FileManagementScreen()),
-                  );
-                case 'export':
-                  try {
-                    await DataService().exportJson();
-                    if (context.mounted) Toast.success(context, '导出完成');
-                  } catch (e) {
-                    if (context.mounted) Toast.error(context, '导出失败：$e');
-                  }
-                case 'settings':
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  );
-              }
-              if (mounted) await controller.reload();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'devices',
-                child: ListTile(
-                  leading: Icon(Icons.devices_outlined),
-                  title: Text('设备管理'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              PopupMenuItem(
-                value: 'files',
-                child: ListTile(
-                  leading: Icon(Icons.folder_outlined),
-                  title: Text('文件管理'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              PopupMenuItem(
-                value: 'export',
-                child: ListTile(
-                  leading: Icon(Icons.upload_file_outlined),
-                  title: Text('导出数据'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              PopupMenuItem(
-                value: 'settings',
-                child: ListTile(
-                  leading: Icon(Icons.settings_outlined),
-                  title: Text('设置'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _topBar(controller, settings, initial),
           Expanded(
             child: controller.isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -719,8 +568,279 @@ class _HomeScreenState extends State<HomeScreen> {
                         },
                       ),
           ),
-          if (_multiMode) _multiBar(controller) else _inputArea(controller, settings),
-        ],
+            if (_multiMode)
+              _multiBar(controller)
+            else
+              _inputArea(controller, settings),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 悬浮玻璃胶囊顶栏（原型 v3）：左头像、Breeze+小箭头、
+  /// 绿色在线点+「发送到：…」副标题、搜索、圆圈扫描（原 App 图标）、三点菜单。
+  /// 搜索态下胶囊内切换为搜索框（头像保留，其余图标隐藏）。
+  Widget _topBar(
+      HomeController controller, AppSettings settings, String initial) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final Color subColor = dark ? Colors.white60 : const Color(0xFF475467);
+    final Widget avatar = GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SettingsScreen()),
+      ),
+      onLongPress: _switchTargetDevice,
+      child: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111111), Color(0xFF444444)],
+          ),
+          borderRadius:
+              BorderRadius.circular(settings.avatarCircle ? 21 : 13),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.35)
+                : Colors.white.withValues(alpha: 0.8),
+            width: 2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          initial,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: GlassCard(
+        glass: settings.themeMode.isGlass,
+        radius: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: _searchOpen
+            ? Row(
+                children: [
+                  avatar,
+                  const SizedBox(width: 9),
+                  Icon(Icons.search_outlined, size: 19, color: subColor),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      autofocus: true,
+                      onChanged: controller.setSearch,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: dark ? Colors.white : const Color(0xFF101828),
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '搜索消息或文件名',
+                        hintStyle: TextStyle(fontSize: 15, color: subColor),
+                        isDense: true,
+                        filled: false,
+                        border: InputBorder.none,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                    ),
+                  ),
+                  _topIconButton(
+                    icon: Icons.close,
+                    tooltip: '关闭搜索',
+                    onPressed: () {
+                      _searchController.clear();
+                      controller.setSearch('');
+                      setState(() => _searchOpen = false);
+                    },
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  avatar,
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _switchTargetDevice,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Breeze',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: dark
+                                      ? Colors.white
+                                      : const Color(0xFF101828),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 16,
+                                color: dark ? Colors.white38 : Colors.black38,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 1),
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF22C55E),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  '发送到：${_targetLabel(controller, settings)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      TextStyle(fontSize: 12, color: subColor),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _topIconButton(
+                    icon: Icons.search_outlined,
+                    tooltip: '搜索',
+                    onPressed: () => setState(() => _searchOpen = true),
+                  ),
+                  // 扫描图标换回原 App 的圆圈扫描式
+                  _topIconButton(
+                    icon: Icons.center_focus_weak,
+                    tooltip: '扫一扫',
+                    onPressed: _openScan,
+                  ),
+                  SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert, size: 21),
+                      tooltip: '更多',
+                      padding: EdgeInsets.zero,
+                      onSelected: (value) async {
+                        switch (value) {
+                          case 'devices':
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const DeviceManagementScreen()),
+                            );
+                          case 'files':
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const FileManagementScreen()),
+                            );
+                          case 'export':
+                            try {
+                              await DataService().exportJson();
+                              if (context.mounted) {
+                                Toast.success(context, '导出完成');
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                Toast.error(context, '导出失败：$e');
+                              }
+                            }
+                          case 'settings':
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const SettingsScreen()),
+                            );
+                        }
+                        if (mounted) await controller.reload();
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'devices',
+                          child: ListTile(
+                            leading: Icon(Icons.devices_outlined),
+                            title: Text('设备管理'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'files',
+                          child: ListTile(
+                            leading: Icon(Icons.folder_outlined),
+                            title: Text('文件管理'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'export',
+                          child: ListTile(
+                            leading: Icon(Icons.upload_file_outlined),
+                            title: Text('导出数据'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'settings',
+                          child: ListTile(
+                            leading: Icon(Icons.settings_outlined),
+                            title: Text('设置'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _topIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: 38,
+      height: 38,
+      child: IconButton(
+        icon: Icon(icon, size: 21),
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        onPressed: onPressed,
       ),
     );
   }
@@ -956,71 +1076,103 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
+          // 输入胶囊：加号 / 语音 / 发送收进胶囊内部（Muse 式）
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                IconButton(
-                  icon: Icon(_attachOpen ? Icons.close : Icons.add_circle_outline),
-                  tooltip: '附件',
-                  onPressed: () => setState(() => _attachOpen = !_attachOpen),
-                ),
-                Expanded(
-                  child: Stack(
-                    children: [
-                      TextField(
-                        controller: _inputController,
-                        focusNode: _inputFocus,
-                        minLines: 1,
-                        maxLines: 4,
-                        decoration: const InputDecoration(
-                          hintText: '输入消息，@ 选择设备',
-                          isDense: true,
-                          contentPadding: EdgeInsets.fromLTRB(14, 12, 36, 12),
-                        ),
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            child: GlassCard(
+              glass: settings.themeMode.isGlass,
+              radius: 30,
+              padding: const EdgeInsets.all(7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  SizedBox(
+                    width: 38,
+                    height: 40,
+                    child: IconButton(
+                      icon: Icon(
+                        _attachOpen ? Icons.close : Icons.add,
+                        size: 24,
                       ),
-                      if (showExpand)
-                        Positioned(
-                          right: 2,
-                          top: 2,
-                          child: IconButton(
-                            icon: const Icon(Icons.open_in_full, size: 18),
-                            tooltip: '全屏输入',
-                            onPressed: _expandInput,
-                          ),
+                      tooltip: '附件',
+                      padding: EdgeInsets.zero,
+                      onPressed: () =>
+                          setState(() => _attachOpen = !_attachOpen),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _inputController,
+                      focusNode: _inputFocus,
+                      minLines: 1,
+                      maxLines: 4,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.35,
+                        color:
+                            dark ? Colors.white : const Color(0xFF101828),
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '输入消息…',
+                        hintStyle: TextStyle(
+                          fontSize: 15,
+                          color: dark
+                              ? Colors.white60
+                              : const Color(0xFF5B6472),
                         ),
-                    ],
-                  ),
-                ),
-                // 语音按钮在发送旁
-                IconButton(
-                  icon: Icon(
-                    _recording ? Icons.stop_circle_outlined : Icons.mic_outlined,
-                    color: _recording ? Colors.red : null,
-                  ),
-                  tooltip: _recording ? '停止并发送语音' : '语音',
-                  onPressed: _toggleRecord,
-                ),
-                // 黑圆发送
-                GestureDetector(
-                  onTap: _sendText,
-                  child: Container(
-                    width: 42,
-                    height: 42,
-                    margin: const EdgeInsets.only(bottom: 2),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: dark ? Colors.white : Colors.black,
-                    ),
-                    child: Icon(
-                      Icons.arrow_upward,
-                      color: dark ? Colors.black : Colors.white,
-                      size: 22,
+                        isDense: true,
+                        filled: false,
+                        border: InputBorder.none,
+                        contentPadding:
+                            const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                  if (showExpand)
+                    SizedBox(
+                      width: 34,
+                      height: 40,
+                      child: IconButton(
+                        icon: const Icon(Icons.open_in_full, size: 18),
+                        tooltip: '全屏输入',
+                        padding: EdgeInsets.zero,
+                        onPressed: _expandInput,
+                      ),
+                    ),
+                  SizedBox(
+                    width: 38,
+                    height: 40,
+                    child: IconButton(
+                      icon: Icon(
+                        _recording
+                            ? Icons.stop_circle_outlined
+                            : Icons.mic_outlined,
+                        size: 22,
+                        color: _recording ? Colors.red : null,
+                      ),
+                      tooltip: _recording ? '停止并发送语音' : '语音',
+                      padding: EdgeInsets.zero,
+                      onPressed: _toggleRecord,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: _sendText,
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dark ? Colors.white : Colors.black,
+                      ),
+                      child: Icon(
+                        Icons.arrow_upward,
+                        color: dark ? Colors.black : Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

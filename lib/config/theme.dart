@@ -116,7 +116,8 @@ class AppTheme {
   }
 }
 
-/// 玻璃背景：渐变 + 彩色光晕，配合 BackdropFilter 模糊
+/// 玻璃背景：柔和蓝灰渐变 + 同色系光晕，配合 BackdropFilter 模糊
+/// （块1：收敛为单/双色蓝灰，去掉蓝紫粉绿多色光晕，对齐原型 v3）
 class GlassBackground extends StatelessWidget {
   final bool dark;
   final Widget child;
@@ -130,18 +131,18 @@ class GlassBackground extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
                 colors: dark
                     ? const [
-                        Color(0xFF0B1026),
-                        Color(0xFF141A33),
-                        Color(0xFF0A0A12),
+                        Color(0xFF0D1526),
+                        Color(0xFF16233D),
+                        Color(0xFF0B1220),
                       ]
                     : const [
-                        Color(0xFFE8F1FF),
-                        Color(0xFFF6EEFF),
-                        Color(0xFFE6FFF4),
+                        Color(0xFFDBE7F7),
+                        Color(0xFFE8EEF8),
+                        Color(0xFFD7E3F2),
                       ],
               ),
             ),
@@ -149,18 +150,21 @@ class GlassBackground extends StatelessWidget {
         ),
         Positioned(
           top: -80,
-          left: -60,
-          child: _blob(260, const Color(0xFF7FB2FF), dark ? 0.35 : 0.45),
+          left: -70,
+          child: _blob(280, dark ? const Color(0xFF1D3A66) : const Color(0xFF7AA7DD),
+              dark ? 0.55 : 0.40),
         ),
         Positioned(
-          top: 220,
-          right: -90,
-          child: _blob(300, const Color(0xFFC39BFF), dark ? 0.30 : 0.40),
+          top: 190,
+          right: -100,
+          child: _blob(240, dark ? const Color(0xFF274A7D) : const Color(0xFFA9C3E4),
+              dark ? 0.45 : 0.35),
         ),
         Positioned(
           bottom: -100,
-          left: 40,
-          child: _blob(280, const Color(0xFF7FE8C3), dark ? 0.25 : 0.38),
+          left: 30,
+          child: _blob(280, dark ? const Color(0xFF16304F) : const Color(0xFF8FB0D8),
+              dark ? 0.45 : 0.32),
         ),
         Positioned.fill(
           child: BackdropFilter(
@@ -185,39 +189,59 @@ class GlassBackground extends StatelessWidget {
   }
 }
 
-/// 玻璃卡片容器（半透明 + 背景模糊）
+/// 玻璃卡片/胶囊容器（半透明 + 背景模糊 + 悬浮阴影）
+/// [glass] 为 false 时退化为实色表面（默认浅/深主题），形状与阴影保持一致，
+/// 供顶栏、输入框等悬浮胶囊在四套主题下共用同一套布局。
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
   final double radius;
+  final bool glass;
   const GlassCard({
     super.key,
     required this.child,
     this.padding,
     this.radius = 16,
+    this.glass = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.10)
-                : Colors.white.withValues(alpha: 0.50),
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.18)
-                  : Colors.white.withValues(alpha: 0.7),
-            ),
+    final Color fill = glass
+        ? (dark
+            ? const Color(0xFF22243C).withValues(alpha: 0.40)
+            : Colors.white.withValues(alpha: 0.38))
+        : (dark ? const Color(0xFF1A1A1D) : Colors.white);
+    final Color borderColor = glass
+        ? (dark
+            ? Colors.white.withValues(alpha: 0.34)
+            : Colors.white.withValues(alpha: 0.75))
+        : (dark ? const Color(0xFF26262B) : const Color(0xFFECECF0));
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1E285A).withValues(alpha: dark ? 0.28 : 0.14),
+            blurRadius: 30,
+            offset: const Offset(0, 10),
           ),
-          child: child,
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: borderColor),
+            ),
+            child: child,
+          ),
         ),
       ),
     );

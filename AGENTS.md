@@ -87,3 +87,4 @@
 - DB v2：messages.target_device_id、devices.is_online，onUpgrade 容错迁移；模拟设备种子 sim-*，在线/云端用量/改密码/清云端为模拟并在 UI 标注。
 - 语音：record ^6.1.1 + audioplayers ^6.5.0；右滑二维码、左滑删除撤销。
 - CI：.github/workflows/build.yml（push main/workflow_dispatch，Flutter 3.35.7，release+debug 签名回退，artifact+Release），已删除需 keystore secrets 的旧 workflow 与过期 pubspec.lock。
+- 界面清单块1 视觉基础（2026-12-30）：顶栏悬浮玻璃胶囊（config/theme.dart GlassCard 共用顶栏/输入胶囊，非玻璃主题退化实色）、扫描图标 center_focus_weak、气泡统一灰底（玻璃主题沿用半透明卡片色）、输入三按钮收进胶囊内部、玻璃背景收敛蓝灰单色系。
