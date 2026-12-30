@@ -89,3 +89,4 @@
 - CI：.github/workflows/build.yml（push main/workflow_dispatch，Flutter 3.35.7，release+debug 签名回退，artifact+Release），已删除需 keystore secrets 的旧 workflow 与过期 pubspec.lock。
 - 界面清单块1 视觉基础（2026-12-30）：顶栏悬浮玻璃胶囊（config/theme.dart GlassCard 共用顶栏/输入胶囊，非玻璃主题退化实色）、扫描图标 center_focus_weak、气泡统一灰底（玻璃主题沿用半透明卡片色）、输入三按钮收进胶囊内部、玻璃背景收敛蓝灰单色系。
 - 界面清单块2 附件 TG 式+文件格式图标（2026-12-30）：点加号底部弹层（widgets/attach/attachment_sheet.dart，DraggableScrollableSheet 上滑展开/下滑关闭、底部胶囊分类栏相册/文件/视频/音频、相册网格预览多选序号角标、文件页最近文件+内部存储多选、选中逐个 sendFileMessage 落库）；新增依赖 photo_manager ^3.6.0（相册读取，权限拒绝/部分授权有提示）与 flutter_svg ^2.0.10；文件格式图标 12 个自制 SVG（assets/file_icons，TG 折角彩色，widgets/common/file_type_icon.dart 按后缀映射），文件气泡与文件管理列表共用。
+- 界面清单块3 @与弹层（2026-12-30）：@ 标签进输入胶囊内（设备头像+@名+✕，发送后清除）、输入 @/长按消息头像在输入框上方浮出设备列表（可筛选/高亮）、设备切换与三点菜单改顶栏下方锚点浮层（原型 top:76）、长按菜单锚定气泡上方三列网格+箭头；全部弹层（设备/@/三点/长按/附件/转发/对话框/设置底弹层）玻璃主题走 config/theme.dart GlassSurface/GlassAlertDialog 毛玻璃半透明浓底，非玻璃实色，dialog/bottomSheet/popupMenu 主题兜底。

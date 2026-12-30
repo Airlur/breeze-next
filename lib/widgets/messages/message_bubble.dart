@@ -21,6 +21,7 @@ class MessageBubble extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final void Function(LongPressStartDetails)? onLongPressStart;
   final VoidCallback? onAvatarDoubleTap;
   final VoidCallback? onAvatarLongPress;
 
@@ -36,6 +37,7 @@ class MessageBubble extends StatelessWidget {
     this.selected = false,
     this.onTap,
     this.onLongPress,
+    this.onLongPressStart,
     this.onAvatarDoubleTap,
     this.onAvatarLongPress,
   });
@@ -108,6 +110,7 @@ class MessageBubble extends StatelessWidget {
     final Widget bubble = GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
+      onLongPressStart: onLongPressStart,
       child: _content(context, dark),
     );
 

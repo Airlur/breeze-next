@@ -24,6 +24,22 @@ extension AppThemeModeX on AppThemeMode {
       this == AppThemeMode.glassLight || this == AppThemeMode.glassDark;
 }
 
+/// 是否液态玻璃主题（块3：弹层据此决定毛玻璃/实色，不必逐处传 AppSettings）
+class AppGlass extends ThemeExtension<AppGlass> {
+  final bool enabled;
+  const AppGlass(this.enabled);
+
+  static bool of(BuildContext context) =>
+      Theme.of(context).extension<AppGlass>()?.enabled ?? false;
+
+  @override
+  AppGlass copyWith({bool? enabled}) => AppGlass(enabled ?? this.enabled);
+
+  @override
+  AppGlass lerp(AppGlass? other, double t) =>
+      AppGlass(t < 0.5 ? enabled : (other?.enabled ?? enabled));
+}
+
 class AppTheme {
   static const primaryColor = Color(0xFF000000);
   static const errorColor = Color(0xFFE53935);
@@ -55,10 +71,57 @@ class AppTheme {
             onSurface: Colors.black87,
             error: errorColor,
           );
+    // 弹层底色（块3）：玻璃主题半透明但足够浓，配合 GlassSurface 的
+    // BackdropFilter 毛玻璃，不让下层文字透出来干扰阅读；非玻璃实色。
+    final Color popoverFill = glass
+        ? (dark
+            ? const Color(0xFF22243C).withValues(alpha: 0.78)
+            : Colors.white.withValues(alpha: 0.72))
+        : (dark ? const Color(0xFF1C1C1E) : Colors.white);
+    final BorderSide popoverSide = glass
+        ? BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.34)
+                : Colors.white.withValues(alpha: 0.75),
+          )
+        : BorderSide(
+            color: dark ? const Color(0xFF26262B) : const Color(0xFFECECF0),
+          );
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      extensions: [AppGlass(glass)],
+      // 未逐个包裹毛玻璃的对话框/底弹层/菜单也走这套底色兜底，
+      // 不再吃 colorScheme.surface 的低透明度穿帮。
+      dialogTheme: DialogThemeData(
+        backgroundColor: popoverFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: popoverSide,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: popoverFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius:
+              const BorderRadius.vertical(top: Radius.circular(30)),
+          side: popoverSide,
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: popoverFill,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: popoverSide,
+        ),
+      ),
       scaffoldBackgroundColor: glass
           ? Colors.transparent
           : (dark ? const Color(0xFF000000) : const Color(0xFFF2F2F4)),
@@ -241,6 +304,136 @@ class GlassCard extends StatelessWidget {
               border: Border.all(color: borderColor),
             ),
             child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 弹层毛玻璃面（块3）：液态玻璃主题下 BackdropFilter 模糊 + 较浓半透明底
+/// （比顶栏/输入胶囊的 GlassCard 更实，保证浮在消息文字上也看得清）；
+/// 非玻璃主题退化为实色。设备切换、@ 列表、三点菜单、长按菜单、
+/// 附件弹层、对话框、底部弹层统一走它。
+class GlassSurface extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final BorderRadius borderRadius;
+
+  /// null 时按当前主题自动判断（AppGlass 扩展）
+  final bool? glass;
+
+  const GlassSurface({
+    super.key,
+    required this.child,
+    this.padding,
+    this.borderRadius = const BorderRadius.all(Radius.circular(22)),
+    this.glass,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final bool useGlass = glass ?? AppGlass.of(context);
+    final Color fill = useGlass
+        ? (dark
+            ? const Color(0xFF22243C).withValues(alpha: 0.78)
+            : Colors.white.withValues(alpha: 0.72))
+        : (dark ? const Color(0xFF1C1C1E) : Colors.white);
+    final Color borderColor = useGlass
+        ? (dark
+            ? Colors.white.withValues(alpha: 0.34)
+            : Colors.white.withValues(alpha: 0.75))
+        : (dark ? const Color(0xFF26262B) : const Color(0xFFECECF0));
+    final Widget surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: borderRadius,
+        border: Border.all(color: borderColor),
+      ),
+      child: child,
+    );
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1E285A)
+                .withValues(alpha: dark ? 0.32 : 0.16),
+            blurRadius: 30,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: useGlass
+            ? BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: surface,
+              )
+            : surface,
+      ),
+    );
+  }
+}
+
+/// AlertDialog 的毛玻璃版（块3）：参数与现有用法一致（title/content/actions）。
+/// 不能直接给 AlertDialog 套 BackdropFilter（其外层占满屏、会糊满屏），
+/// 故 Dialog 透明 + GlassSurface 做内容面；非玻璃主题为实色面。
+class GlassAlertDialog extends StatelessWidget {
+  final Widget? title;
+  final Widget? content;
+  final List<Widget>? actions;
+  const GlassAlertDialog({super.key, this.title, this.content, this.actions});
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(24),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null)
+                  DefaultTextStyle(
+                    style: text.titleLarge ??
+                        const TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.w600),
+                    child: title!,
+                  ),
+                if (content != null) ...[
+                  const SizedBox(height: 16),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: DefaultTextStyle(
+                        style: text.bodyMedium ?? const TextStyle(fontSize: 14),
+                        child: content!,
+                      ),
+                    ),
+                  ),
+                ],
+                if (actions != null && actions!.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    children: actions!,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

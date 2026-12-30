@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import '../../config/theme.dart';
 import '../../models/file.dart';
 import '../../services/local/db_service.dart';
 import '../common/file_type_icon.dart';
@@ -359,12 +360,10 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
             }
             return false;
           },
-          child: Container(
-            decoration: BoxDecoration(
-              color: dark ? const Color(0xFF1C1C1E) : Colors.white,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(24)),
-            ),
+          // 块3：玻璃主题毛玻璃半透明面，非玻璃实色（GlassSurface 内判断）
+          child: GlassSurface(
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(24)),
             child: Stack(
               children: [
                 Column(
@@ -870,6 +869,7 @@ class _AttachmentSheetState extends State<_AttachmentSheet>
     if (!mounted || data == null) return;
     await showDialog<void>(
       context: context,
+      barrierColor: Colors.black54,
       builder: (BuildContext ctx) => Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(20),

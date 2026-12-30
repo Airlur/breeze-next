@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../config/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
@@ -57,7 +58,7 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
   Future<void> _delete(FileModel f) async {
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: const Text('删除文件'),
         content: Text('确定删除「${f.filename}」吗？本地文件将一并删除。'),
         actions: [

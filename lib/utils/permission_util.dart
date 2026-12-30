@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../config/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../utils/logger.dart';
@@ -57,7 +58,7 @@ class PermissionUtil {
         if (!context.mounted) return false;
         final bool? shouldOpenSettings = await showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => GlassAlertDialog(
             title: const Text('\u9700\u8981\u76f8\u518c\u6743\u9650'),
             content:
                 const Text('\u8bf7\u5728\u8bbe\u7f6e\u4e2d\u5f00\u542f\u76f8\u518c/\u5b58\u50a8\u6743\u9650\uff0c\u4ee5\u4fbf\u4fdd\u5b58\u56fe\u7247'),

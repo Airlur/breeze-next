@@ -403,7 +403,7 @@ class SettingsScreen extends StatelessWidget {
   Future<bool?> _confirm(BuildContext context, String title, String content) {
     return showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: Text(title),
         content: Text(content),
         actions: [
@@ -428,7 +428,7 @@ class SettingsScreen extends StatelessWidget {
     final controller = TextEditingController(text: initial);
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: Text(title),
         content: TextField(controller: controller, autofocus: true),
         actions: [
@@ -452,7 +452,7 @@ class SettingsScreen extends StatelessWidget {
     final newController = TextEditingController();
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: const Text('修改密码（模拟）'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -495,7 +495,10 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _pickTheme(BuildContext context, AppSettings settings) async {
     await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => GlassSurface(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -527,6 +530,7 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ),
+        ),
       ),
     );
   }
@@ -535,7 +539,10 @@ class SettingsScreen extends StatelessWidget {
       BuildContext context, AppSettings settings) async {
     await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => GlassSurface(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -567,6 +574,7 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ),
+        ),
       ),
     );
   }
@@ -576,7 +584,7 @@ class SettingsScreen extends StatelessWidget {
     final passwordController = TextEditingController();
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: const Text('清除云端数据（模拟）'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../config/theme.dart';
 import 'package:provider/provider.dart';
 import '../../models/device.dart';
 import '../../services/local/app_settings.dart';
@@ -108,7 +109,7 @@ class DeviceManagementScreen extends StatelessWidget {
               onPressed: () async {
                 final bool? ok = await showDialog<bool>(
                   context: context,
-                  builder: (ctx) => AlertDialog(
+                  builder: (ctx) => GlassAlertDialog(
                     title: const Text('移除设备'),
                     content: Text('确定移除「${device.deviceName}」吗？'),
                     actions: [

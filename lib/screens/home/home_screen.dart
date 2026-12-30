@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
@@ -44,9 +45,21 @@ class _HomeScreenState extends State<HomeScreen> {
   int _recordSeconds = 0;
   Timer? _recordTimer;
   String? _recordPath;
-  bool _mentionSheetOpen = false;
+  /// @ 设备列表浮层是否打开（输入框上方，原型 .mentionpop）
+  bool _mentionPopOpen = false;
 
-  /// @ 选择的临时目标（优先于顶栏当前目标），发送后保留可取消
+  /// 长按消息头像打开 @ 列表时高亮的那台设备
+  String? _mentionHighlightId;
+
+  /// 长按打开的 @ 列表钉住显示（打字不收起，点选/再次长按/发附件时关闭）
+  bool _mentionPinned = false;
+
+  /// 设备切换浮层 / 三点菜单是否打开（顶栏下方锚点浮层，原型 .pop/.menu）
+  bool _devicePopOpen = false;
+  bool _menuOpen = false;
+
+  /// @ 选择的临时目标（优先于顶栏当前目标），标签在输入框内可取消，
+  /// 发送后清除（原型 setMention(null)）
   Device? _mentionDevice;
 
   final Set<String> _selected = {};
@@ -76,30 +89,37 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  /// 末尾 @ 查询（原型 /@[^@\s]*$/），无则 null
+  String? get _mentionQuery {
+    final RegExpMatch? m =
+        RegExp(r'@([^@\s]*)$').firstMatch(_inputController.text);
+    return m?.group(1);
+  }
+
   void _onInputChanged() {
-    final String text = _inputController.text;
-    // 输入 @ 弹出设备列表
-    if (text.endsWith('@') && !_mentionSheetOpen) {
-      _mentionSheetOpen = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!mounted) return;
-        final Device? device = await _pickDevice(title: '选择要 @ 的设备');
-        _mentionSheetOpen = false;
-        if (!mounted) return;
-        if (device != null) {
-          // 去掉末尾的 @，改为标签
-          final String current = _inputController.text;
-          if (current.endsWith('@')) {
-            _inputController.text = current.substring(0, current.length - 1);
-            _inputController.selection = TextSelection.collapsed(
-                offset: _inputController.text.length);
-          }
-          setState(() => _mentionDevice = device);
-          _inputFocus.requestFocus();
-        }
-      });
+    // 输入 @（可带筛选字）在输入框上方浮出设备列表，删掉 @ 即收起
+    final bool show = _mentionQuery != null || _mentionPinned;
+    _mentionPopOpen = show;
+    if (!show) _mentionHighlightId = null;
+    if (mounted) setState(() {});
+  }
+
+  /// 选中 @ 设备：去掉末尾 @查询，输入框内出现带头像的标签
+  void _selectMention(Device device) {
+    final String current = _inputController.text;
+    final String stripped = current.replaceFirst(RegExp(r'@[^@\s]*$'), '');
+    if (stripped != current) {
+      _inputController.text = stripped;
+      _inputController.selection =
+          TextSelection.collapsed(offset: stripped.length);
     }
-    setState(() {});
+    setState(() {
+      _mentionDevice = device;
+      _mentionPopOpen = false;
+      _mentionPinned = false;
+      _mentionHighlightId = null;
+    });
+    _inputFocus.requestFocus();
   }
 
   String? get _effectiveTargetId =>
@@ -123,78 +143,204 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<Device?> _pickDevice({required String title, bool allowAll = false}) async {
-    final controller = context.read<HomeController>();
-    final settings = context.read<AppSettings>();
-    return showModalBottomSheet<Device>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(title,
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w600)),
-            ),
-            if (allowAll)
-              ListTile(
-                leading: const Icon(Icons.devices_outlined),
-                title: const Text('全部设备'),
-                trailing: settings.targetDeviceId == null
-                    ? const Icon(Icons.check)
-                    : null,
-                onTap: () async {
-                  await settings.setTargetDevice(null);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
+  /// 设备头像底色（原型各设备彩色 devav，按类型/ id 稳定取色）
+  Color _deviceColor(Device device) {
+    switch (device.deviceType) {
+      case 'windows':
+        return const Color(0xFF0EA5E9);
+      case 'macos':
+        return const Color(0xFF6366F1);
+      case 'ios':
+        return const Color(0xFF111827);
+      case 'android':
+        return device.deviceId.startsWith('sim-')
+            ? const Color(0xFFA855F7)
+            : const Color(0xFF111827);
+      default:
+        return const Color(0xFF22C55E);
+    }
+  }
+
+  IconData _deviceIcon(Device device) {
+    switch (device.deviceType) {
+      case 'windows':
+        return Icons.laptop_windows_outlined;
+      case 'macos':
+        return Icons.laptop_mac_outlined;
+      case 'ios':
+        return Icons.phone_iphone_outlined;
+      case 'android':
+        return Icons.phone_android_outlined;
+      default:
+        return Icons.devices_outlined;
+    }
+  }
+
+  /// 设备行（原型 .devrow）：彩色头像、名称、在线点+副标题、选中蓝底+勾
+  Widget _deviceRow(
+    HomeController controller, {
+    required Device? device,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final Color subColor = dark ? Colors.white60 : const Color(0xFF475467);
+    final bool isSelf =
+        device != null && device.deviceId == controller.selfDeviceId;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: selected
+                ? const Color(0xFF3B82F6).withValues(alpha: 0.16)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: device == null
+                      ? const Color(0xFF3B82F6)
+                      : _deviceColor(device),
+                  borderRadius: BorderRadius.circular(
+                      context.read<AppSettings>().avatarCircle ? 20 : 13),
+                ),
+                child: Icon(
+                  device == null
+                      ? Icons.devices_outlined
+                      : _deviceIcon(device),
+                  color: Colors.white,
+                  size: 21,
+                ),
               ),
-            for (final device in controller.devices)
-              ListTile(
-                leading: Stack(
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.phone_android_outlined, size: 28),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 9,
-                        height: 9,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: device.isOnline ? Colors.green : Colors.grey,
-                          border: Border.all(color: Colors.white, width: 1.5),
+                    Text(
+                      device == null
+                          ? '全部设备'
+                          : (isSelf
+                              ? '${device.deviceName}（本机）'
+                              : device.deviceName),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 1),
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: device == null || device.isOnline
+                                ? const Color(0xFF22C55E)
+                                : const Color(0xFF9CA3AF),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            device == null
+                                ? '统一瀑布流'
+                                : (device.isOnline
+                                    ? '在线（模拟）'
+                                    : '离线（模拟）'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: subColor),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                title: Text(device.deviceId == controller.selfDeviceId
-                    ? '${device.deviceName}（本机）'
-                    : device.deviceName),
-                subtitle: Text(device.isOnline ? '在线（模拟）' : '离线（模拟）'),
-                trailing: settings.targetDeviceId == device.deviceId
-                    ? const Icon(Icons.check)
-                    : null,
-                onTap: () => Navigator.pop(ctx, device),
               ),
-            const SizedBox(height: 8),
-          ],
+              if (selected)
+                const Icon(Icons.check,
+                    color: Color(0xFF3B82F6), size: 20),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Future<void> _switchTargetDevice() async {
+  /// 转发选设备：原型为底部弹层（openSheet），玻璃主题毛玻璃面
+  Future<Device?> _pickDevice({required String title}) async {
+    final controller = context.read<HomeController>();
+    return showModalBottomSheet<Device>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => GlassSurface(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 26),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7F8CB4).withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 14, 6, 12),
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w600)),
+              ),
+              for (final device in controller.devices)
+                _deviceRow(
+                  controller,
+                  device: device,
+                  selected: false,
+                  onTap: () => Navigator.pop(ctx, device),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 点顶栏标题 / 长按顶栏头像：顶栏下方浮层切换发送目标
+  /// （原型 .pop top:76 left/right:14，不再是底部弹层）
+  void _switchTargetDevice() {
+    setState(() {
+      _devicePopOpen = !_devicePopOpen;
+      _menuOpen = false;
+      _mentionPopOpen = false;
+      _mentionPinned = false;
+    });
+  }
+
+  Future<void> _selectTargetDevice(Device? device) async {
     final settings = context.read<AppSettings>();
-    final Device? device =
-        await _pickDevice(title: '切换发送目标', allowAll: true);
-    if (!mounted || device == null) return;
-    await settings.setTargetDevice(device.deviceId);
+    setState(() => _devicePopOpen = false);
+    await settings.setTargetDevice(device?.deviceId);
     if (!mounted) return;
     setState(() => _mentionDevice = null);
-    Toast.info(context, '发送到：${device.deviceName}');
+    Toast.info(context, '发送到：${device?.deviceName ?? '全部设备'}');
   }
 
   // ---------- 发送 ----------
@@ -203,6 +349,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (text.isEmpty) return;
     final String? target = _effectiveTargetId;
     _inputController.clear();
+    if (_mentionDevice != null) setState(() => _mentionDevice = null);
     await context
         .read<HomeController>()
         .sendTextMessage(text, targetDeviceId: target);
@@ -210,6 +357,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 点加号打开 TG 式附件弹层（块2），选中后逐个真实落库发送
   Future<void> _openAttachmentSheet() async {
+    setState(() {
+      _mentionPopOpen = false;
+      _mentionPinned = false;
+      _devicePopOpen = false;
+      _menuOpen = false;
+    });
     _inputFocus.unfocus();
     final List<PickedAttachment>? picked =
         await showAttachmentSheet(context);
@@ -230,6 +383,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
     if (mounted && sent > 0) {
+      if (_mentionDevice != null) setState(() => _mentionDevice = null);
       Toast.success(context, sent == 1 ? '文件已发送（本地）' : '已发送 $sent 个文件（本地）');
     }
   }
@@ -292,7 +446,9 @@ class _HomeScreenState extends State<HomeScreen> {
           displayName:
               '语音_${DateTime.now().millisecondsSinceEpoch}.m4a',
         );
-    if (mounted) Toast.success(context, '语音已发送（本地）');
+    if (!mounted) return;
+    if (_mentionDevice != null) setState(() => _mentionDevice = null);
+    Toast.success(context, '语音已发送（本地）');
   }
 
   Future<void> _cancelRecord() async {
@@ -353,7 +509,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final textController = TextEditingController(text: message.content);
     final bool? ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassAlertDialog(
         title: const Text('编辑消息'),
         content: TextField(
           controller: textController,
@@ -380,8 +536,10 @@ class _HomeScreenState extends State<HomeScreen> {
     textController.dispose();
   }
 
-  /// 长按浮动图标菜单
-  Future<void> _showActionMenu(Message message, HomeController controller) async {
+  /// 长按浮动菜单（原型 .bubble-menu）：锚定长按位置上方，
+  /// 246 宽三列网格 + 小箭头，顶部空间不够时翻到下方；毛玻璃面。
+  Future<void> _showActionMenu(
+      Message message, HomeController controller, Offset anchor) async {
     final bool isFile = message.isFile;
     final List<(IconData, String, String)> items = isFile
         ? [
@@ -400,49 +558,136 @@ class _HomeScreenState extends State<HomeScreen> {
             (Icons.delete_outline, '删除', 'delete'),
           ];
 
+    const double menuW = 246;
+    // 每行约 62（图标21+间距5+字12+上下内边距18），两行 + 面内边距 14
+    const double menuH = 138;
+    final Size screen = MediaQuery.sizeOf(context);
+    final double topInset = MediaQuery.viewPaddingOf(context).top;
+    final double left =
+        math.max(10, math.min(screen.width - menuW - 10, anchor.dx - menuW / 2));
+    double top = anchor.dy - menuH - 18;
+    bool below = false;
+    if (top < topInset + 86) {
+      top = anchor.dy + 18;
+      below = true;
+    }
+    final double arrowX =
+        math.max(26, math.min(menuW - 26, anchor.dx - left));
+
     final String? action = await showDialog<String>(
       context: context,
-      barrierColor: Colors.black26,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 4,
-            runSpacing: 8,
-            children: [
-              for (final item in items)
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => Navigator.pop(ctx, item.$3),
-                  child: SizedBox(
-                    width: 72,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: item.$3 == 'delete'
-                                ? Colors.red.withValues(alpha: 0.10)
-                                : Colors.black.withValues(alpha: 0.05),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(item.$1,
-                              color: item.$3 == 'delete' ? Colors.red : null),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(item.$2, style: const TextStyle(fontSize: 12)),
-                      ],
+      barrierColor: Colors.transparent,
+      builder: (ctx) {
+        final bool dark = Theme.of(ctx).brightness == Brightness.dark;
+        final Color arrowColor = AppGlass.of(ctx)
+            ? (dark
+                ? const Color(0xFF22243C).withValues(alpha: 0.78)
+                : Colors.white.withValues(alpha: 0.72))
+            : (dark ? const Color(0xFF1C1C1E) : Colors.white);
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: menuW,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    GlassSurface(
+                      borderRadius: BorderRadius.circular(20),
+                      padding: const EdgeInsets.all(7),
+                      child: GridView.count(
+                        crossAxisCount: 3,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        mainAxisSpacing: 4,
+                        crossAxisSpacing: 4,
+                        childAspectRatio: 1.28,
+                        children: [
+                          for (final item in items)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => Navigator.pop(ctx, item.$3),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(item.$1,
+                                      size: 21,
+                                      color: item.$3 == 'delete'
+                                          ? const Color(0xFFE5484D)
+                                          : null),
+                                  const SizedBox(height: 5),
+                                  Text(item.$2,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: item.$3 == 'delete'
+                                            ? const Color(0xFFE5484D)
+                                            : null,
+                                      )),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                    Positioned(
+                      left: arrowX - 6,
+                      top: below ? -6 : null,
+                      bottom: below ? null : -6,
+                      child: Transform.rotate(
+                        angle: math.pi / 4,
+                        child: Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: arrowColor,
+                            border: Border(
+                              right: below
+                                  ? BorderSide.none
+                                  : BorderSide(
+                                      color: dark
+                                          ? Colors.white
+                                              .withValues(alpha: 0.34)
+                                          : Colors.white
+                                              .withValues(alpha: 0.75)),
+                              bottom: below
+                                  ? BorderSide.none
+                                  : BorderSide(
+                                      color: dark
+                                          ? Colors.white
+                                              .withValues(alpha: 0.34)
+                                          : Colors.white
+                                              .withValues(alpha: 0.75)),
+                              left: below
+                                  ? BorderSide(
+                                      color: dark
+                                          ? Colors.white
+                                              .withValues(alpha: 0.34)
+                                          : Colors.white
+                                              .withValues(alpha: 0.75))
+                                  : BorderSide.none,
+                              top: below
+                                  ? BorderSide(
+                                      color: dark
+                                          ? Colors.white
+                                              .withValues(alpha: 0.34)
+                                          : Colors.white
+                                              .withValues(alpha: 0.75))
+                                  : BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
-        ),
-      ),
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (!mounted || action == null) return;
     switch (action) {
@@ -536,11 +781,13 @@ class _HomeScreenState extends State<HomeScreen> {
         : 'B';
 
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            _topBar(controller, settings, initial),
+      body: Stack(
+        children: [
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _topBar(controller, settings, initial),
           Expanded(
             child: controller.isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -558,11 +805,216 @@ class _HomeScreenState extends State<HomeScreen> {
                         },
                       ),
           ),
-            if (_multiMode)
-              _multiBar(controller)
-            else
-              _inputArea(controller, settings),
-          ],
+                if (_multiMode)
+                  _multiBar(controller)
+                else
+                  _inputArea(controller, settings),
+              ],
+            ),
+          ),
+          // 设备切换 / 三点菜单打开时点任意处关闭（原型 closePops）
+          if (_devicePopOpen || _menuOpen)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() {
+                  _devicePopOpen = false;
+                  _menuOpen = false;
+                }),
+              ),
+            ),
+          if (_devicePopOpen) _devicePop(controller, settings),
+          if (_menuOpen) _mainMenu(controller),
+          if (_mentionPopOpen && !_multiMode) _mentionPop(controller),
+        ],
+      ),
+    );
+  }
+
+  /// 设备切换浮层（原型 .pop：top:76、左右 14、圆角24、内边距8）
+  Widget _devicePop(HomeController controller, AppSettings settings) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    return Positioned(
+      top: MediaQuery.viewPaddingOf(context).top + 76,
+      left: 14,
+      right: 14,
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(24),
+        padding: const EdgeInsets.all(8),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                child: Text(
+                  '切换发送目标（长按头像也可打开）',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: dark ? Colors.white60 : const Color(0xFF475467),
+                  ),
+                ),
+              ),
+              _deviceRow(
+                controller,
+                device: null,
+                selected: settings.targetDeviceId == null,
+                onTap: () => _selectTargetDevice(null),
+              ),
+              for (final device in controller.devices)
+                _deviceRow(
+                  controller,
+                  device: device,
+                  selected: settings.targetDeviceId == device.deviceId,
+                  onTap: () => _selectTargetDevice(device),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 三点菜单（原型 .menu：top:76、右14、宽208、圆角22、内边距6；
+  /// 行高 padding 11/12、图标19、字15、圆角14）
+  Widget _mainMenu(HomeController controller) {
+    final List<(IconData, String, String)> items = [
+      (Icons.devices_outlined, '设备管理', 'devices'),
+      (Icons.folder_outlined, '文件管理', 'files'),
+      (Icons.upload_file_outlined, '导出数据', 'export'),
+      (Icons.settings_outlined, '设置', 'settings'),
+    ];
+    return Positioned(
+      top: MediaQuery.viewPaddingOf(context).top + 76,
+      right: 14,
+      width: 208,
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(22),
+        padding: const EdgeInsets.all(6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final item in items)
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _onMenuSelected(item.$3, controller),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    child: Row(
+                      children: [
+                        Icon(item.$1, size: 19),
+                        const SizedBox(width: 10),
+                        Text(item.$2, style: const TextStyle(fontSize: 15)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onMenuSelected(
+      String value, HomeController controller) async {
+    setState(() => _menuOpen = false);
+    switch (value) {
+      case 'devices':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => const DeviceManagementScreen()),
+        );
+      case 'files':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const FileManagementScreen()),
+        );
+      case 'export':
+        try {
+          await DataService().exportJson();
+          if (mounted) Toast.success(context, '导出完成');
+        } catch (e) {
+          if (mounted) Toast.error(context, '导出失败：$e');
+        }
+      case 'settings':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const SettingsScreen()),
+        );
+    }
+    if (mounted) await controller.reload();
+  }
+
+  /// @ 设备列表浮层（原型 .mentionpop：输入框上方、左右14、圆角22、内边距8）
+  Widget _mentionPop(HomeController controller) {
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    final String query = (_mentionQuery ?? '').toLowerCase();
+    final List<Device> devices = controller.devices
+        .where((d) =>
+            query.isEmpty || d.deviceName.toLowerCase().contains(query))
+        .toList();
+    return Positioned(
+      // 输入区高度（提示行+胶囊+边距）之上，键盘弹起时随 body 上移
+      bottom: MediaQuery.viewPaddingOf(context).bottom + 92,
+      left: 14,
+      right: 14,
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(22),
+        padding: const EdgeInsets.all(8),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 7, 10, 3),
+                    child: Text(
+                      '选择要 @ 的设备',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            dark ? Colors.white60 : const Color(0xFF475467),
+                      ),
+                    ),
+                  ),
+                  if (devices.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                      child: Text(
+                        '没有匹配的设备',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color:
+                              dark ? Colors.white60 : const Color(0xFF475467),
+                        ),
+                      ),
+                    ),
+                  for (final device in devices)
+                    _deviceRow(
+                      controller,
+                      device: device,
+                      selected: device.deviceId == _mentionHighlightId ||
+                          device.deviceId == _mentionDevice?.deviceId,
+                      onTap: () => _selectMention(device),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -733,84 +1185,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     tooltip: '扫一扫',
                     onPressed: _openScan,
                   ),
-                  SizedBox(
-                    width: 38,
-                    height: 38,
-                    child: PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert, size: 21),
-                      tooltip: '更多',
-                      padding: EdgeInsets.zero,
-                      onSelected: (value) async {
-                        switch (value) {
-                          case 'devices':
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const DeviceManagementScreen()),
-                            );
-                          case 'files':
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const FileManagementScreen()),
-                            );
-                          case 'export':
-                            try {
-                              await DataService().exportJson();
-                              if (context.mounted) {
-                                Toast.success(context, '导出完成');
-                              }
-                            } catch (e) {
-                              if (context.mounted) {
-                                Toast.error(context, '导出失败：$e');
-                              }
-                            }
-                          case 'settings':
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const SettingsScreen()),
-                            );
-                        }
-                        if (mounted) await controller.reload();
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'devices',
-                          child: ListTile(
-                            leading: Icon(Icons.devices_outlined),
-                            title: Text('设备管理'),
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'files',
-                          child: ListTile(
-                            leading: Icon(Icons.folder_outlined),
-                            title: Text('文件管理'),
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'export',
-                          child: ListTile(
-                            leading: Icon(Icons.upload_file_outlined),
-                            title: Text('导出数据'),
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: 'settings',
-                          child: ListTile(
-                            leading: Icon(Icons.settings_outlined),
-                            title: Text('设置'),
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                        ),
-                      ],
-                    ),
+                  _topIconButton(
+                    icon: Icons.more_vert,
+                    tooltip: '更多',
+                    onPressed: () => setState(() {
+                      _menuOpen = !_menuOpen;
+                      _devicePopOpen = false;
+                      _mentionPopOpen = false;
+                      _mentionPinned = false;
+                    }),
                   ),
                 ],
               ),
@@ -883,9 +1266,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 }
               })
           : null,
-      onLongPress: _multiMode
+      onLongPressStart: _multiMode
           ? null
-          : () => _showActionMenu(message, controller),
+          : (details) =>
+              _showActionMenu(message, controller, details.globalPosition),
       onAvatarDoubleTap: () async {
         if (sender == null) return;
         await settings.setTargetDevice(sender.deviceId);
@@ -893,10 +1277,18 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() => _mentionDevice = null);
         Toast.info(context, '发送到：${sender.deviceName}');
       },
+      // 长按消息头像：在输入框上方浮出 @ 设备列表并高亮该设备，点选后成标签
       onAvatarLongPress: () {
         if (sender == null) return;
-        setState(() => _mentionDevice = sender);
-        Toast.info(context, '@ ${sender.deviceName}');
+        setState(() {
+          final bool reopen = !(_mentionPinned &&
+              _mentionHighlightId == sender.deviceId);
+          _mentionPopOpen = reopen;
+          _mentionPinned = reopen;
+          _mentionHighlightId = reopen ? sender.deviceId : null;
+          _devicePopOpen = false;
+          _menuOpen = false;
+        });
         _inputFocus.requestFocus();
       },
     );
@@ -1006,6 +1398,65 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 输入框内 @ 标签（原型 .mentiontag）：设备头像 + @名称 + ✕ 取消，
+  /// 蓝色半透明底/边框，胶囊内不占整行
+  Widget _mentionTag(AppSettings settings) {
+    final Device device = _mentionDevice!;
+    final bool dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF3B82F6).withValues(alpha: 0.16),
+        border:
+            Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: _deviceColor(device),
+              borderRadius:
+                  BorderRadius.circular(settings.avatarCircle ? 11 : 7),
+            ),
+            child: Icon(_deviceIcon(device), color: Colors.white, size: 13),
+          ),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: Text(
+              '@${device.deviceName}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: dark ? Colors.white : const Color(0xFF101828),
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              setState(() => _mentionDevice = null);
+              _inputFocus.requestFocus();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Icon(Icons.close,
+                  size: 14,
+                  color: dark ? Colors.white60 : const Color(0xFF475467)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _inputArea(HomeController controller, AppSettings settings) {
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     final int lineCount = '\n'.allMatches(_inputController.text).length + 1;
@@ -1017,27 +1468,24 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_mentionDevice != null || settings.targetDeviceId != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                children: [
-                  Chip(
-                    avatar: const Icon(Icons.alternate_email, size: 16),
-                    label: Text('发送到：${_targetLabel(controller, settings)}'),
-                    deleteIcon: const Icon(Icons.close, size: 16),
-                    onDeleted: () async {
-                      if (_mentionDevice != null) {
-                        setState(() => _mentionDevice = null);
-                      } else {
-                        await settings.setTargetDevice(null);
-                      }
-                    },
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
+          // 发送目标小字提示（原型 .target），@ 时标注定向；不再有底部整行标签
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _mentionDevice != null
+                    ? '发送到：${_mentionDevice!.deviceName}（@ 定向）'
+                    : '发送到：${_targetLabel(controller, settings)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: dark ? Colors.white60 : const Color(0xFF475467),
+                ),
               ),
             ),
+          ),
           if (_recording)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -1073,6 +1521,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       onPressed: _openAttachmentSheet,
                     ),
                   ),
+                  if (_mentionDevice != null) ...[
+                    _mentionTag(settings),
+                    const SizedBox(width: 2),
+                  ],
                   Expanded(
                     child: TextField(
                       controller: _inputController,
@@ -1086,7 +1538,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             dark ? Colors.white : const Color(0xFF101828),
                       ),
                       decoration: InputDecoration(
-                        hintText: '输入消息…',
+                        hintText: '随手记点什么…（输入 @ 定向设备）',
                         hintStyle: TextStyle(
                           fontSize: 15,
                           color: dark
