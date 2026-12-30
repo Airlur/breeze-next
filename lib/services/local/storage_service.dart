@@ -152,6 +152,26 @@ class StorageService {
     return total;
   }
 
+  /// 缓存大小（临时目录真实统计，设置页「清除本地缓存」行尾展示）
+  Future<int> cacheSize() async {
+    int total = 0;
+    try {
+      final temp = await getTemporaryDirectory();
+      await for (final entity in temp.list(recursive: true)) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {
+            // 单个文件统计失败不影响整体
+          }
+        }
+      }
+    } catch (e) {
+      AppLogger.error('统计缓存大小失败', e);
+    }
+    return total;
+  }
+
   /// 清除缓存：删除临时目录内容（真实），返回释放字节数
   Future<int> clearCache() async {
     int freed = 0;

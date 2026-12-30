@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/device.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
@@ -13,8 +13,31 @@ import 'db_service.dart';
 class DataService {
   final DBService _db = DBService();
 
-  /// 导出为 JSON 文件并调起系统分享，返回文件路径
-  Future<String> exportJson() async {
+  /// 待导出条数（导出确认弹窗展示）
+  Future<({int messages, int files, int devices})> counts() async {
+    final messages = await _db.getAllMessages();
+    final files = await _db.getAllFiles();
+    final devices = await _db.getAllDevices();
+    return (
+      messages: messages.length,
+      files: files.length,
+      devices: devices.length
+    );
+  }
+
+  String _dateTag(DateTime now) =>
+      '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+
+  /// 下一个导出文件名 backup_日期_流水号.json（流水号按日递增、持久化，不重名）
+  Future<String> peekExportFileName() async {
+    final prefs = await SharedPreferences.getInstance();
+    final String tag = _dateTag(DateTime.now());
+    final int next = (prefs.getInt('export_serial_$tag') ?? 0) + 1;
+    return 'backup_${tag}_${next.toString().padLeft(3, '0')}.json';
+  }
+
+  /// 生成导出 JSON 文件（不调系统分享，分享走 App 内面板），返回文件路径
+  Future<String> createExportFile() async {
     final messages = await _db.getAllMessages();
     final files = await _db.getAllFiles();
     final devices = await _db.getAllDevices();
@@ -27,13 +50,19 @@ class DataService {
       'devices': devices.map((d) => d.toMap()).toList(),
     };
     final docs = await getApplicationDocumentsDirectory();
-    final String name =
-        'breeze_export_${DateTime.now().millisecondsSinceEpoch}.json';
-    final file = File('${docs.path}/$name');
+    final prefs = await SharedPreferences.getInstance();
+    final String tag = _dateTag(DateTime.now());
+    int serial = (prefs.getInt('export_serial_$tag') ?? 0) + 1;
+    File file;
+    while (true) {
+      file = File(
+          '${docs.path}/backup_${tag}_${serial.toString().padLeft(3, '0')}.json');
+      if (!await file.exists()) break;
+      serial++;
+    }
     await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path)], text: 'Breeze 数据导出'),
-    );
+    await prefs.setInt('export_serial_$tag', serial);
+    AppLogger.info('导出 JSON 完成：${file.path}');
     return file.path;
   }
 

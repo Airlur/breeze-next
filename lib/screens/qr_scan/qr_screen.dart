@@ -3,13 +3,13 @@ import 'dart:ui' as ui;
 
 import 'package:breeze/utils/logger.dart';
 import 'package:breeze/utils/permission_util.dart';
+import 'package:breeze/widgets/common/share_sheet.dart';
 import 'package:breeze/widgets/common/toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:share_plus/share_plus.dart';
 
 class QrScreen extends StatefulWidget {
   final String content;
@@ -91,17 +91,8 @@ class _QrScreenState extends State<QrScreen> {
   }
 
   Future<void> _shareQrCode(BuildContext context) async {
-    try {
-      if (!context.mounted) return;
-      await SharePlus.instance.share(
-        ShareParams(
-          text: widget.content,
-        ),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      Toast.error(context, '分享失败：$e');
-    }
+    if (!context.mounted) return;
+    await showShareSheet(context, title: '分享二维码内容', text: widget.content);
   }
 
   @override
@@ -326,7 +317,7 @@ class _QrScreenState extends State<QrScreen> {
           Expanded(
             child: FilledButton.icon(
               onPressed: () => _saveQrCode(context),
-              icon: const Icon(Icons.save),
+              icon: const Icon(Icons.save_outlined),
               label: const Text('保存'),
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
@@ -343,7 +334,7 @@ class _QrScreenState extends State<QrScreen> {
           Expanded(
             child: FilledButton.icon(
               onPressed: () => _shareQrCode(context),
-              icon: const Icon(Icons.share),
+              icon: const Icon(Icons.share_outlined),
               label: const Text('分享'),
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
@@ -365,7 +356,7 @@ class _QrScreenState extends State<QrScreen> {
                   Toast.success(context, '已复制到剪贴板');
                 });
               },
-              icon: const Icon(Icons.copy),
+              icon: const Icon(Icons.content_copy_outlined),
               label: const Text('复制'),
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.black,

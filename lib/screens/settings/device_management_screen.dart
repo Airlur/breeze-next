@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../config/theme.dart';
 import 'package:provider/provider.dart';
 import '../../models/device.dart';
 import '../../services/local/app_settings.dart';
+import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_controller.dart';
 
@@ -107,25 +107,14 @@ class DeviceManagementScreen extends StatelessWidget {
               icon: const Icon(Icons.delete_outline, color: Colors.red),
               tooltip: '移除设备',
               onPressed: () async {
-                final bool? ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => GlassAlertDialog(
-                    title: const Text('移除设备'),
-                    content: Text('确定移除「${device.deviceName}」吗？'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('取消'),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('移除',
-                            style: TextStyle(color: Colors.red)),
-                      ),
-                    ],
-                  ),
+                final bool ok = await showConfirmDialog(
+                  context,
+                  title: '移除设备',
+                  content:
+                      '移除「${device.deviceName}」后，该设备将退出登录且无法同步。',
+                  confirmText: '移除',
                 );
-                if (ok != true || !context.mounted) return;
+                if (!ok || !context.mounted) return;
                 await controller.removeDevice(device);
                 if (!context.mounted) return;
                 // 若移除的是当前目标设备，重置为全部

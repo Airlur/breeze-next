@@ -8,15 +8,16 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
-import 'package:share_plus/share_plus.dart';
 import '../../config/theme.dart';
 import '../../models/device.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
 import '../../services/local/app_settings.dart';
-import '../../services/local/data_service.dart';
 import '../../utils/shortcut_handler.dart';
 import '../../widgets/attach/attachment_sheet.dart';
+import '../../widgets/common/confirm_dialog.dart';
+import '../../widgets/common/export_flow.dart';
+import '../../widgets/common/share_sheet.dart';
 import '../../widgets/common/toast.dart';
 import '../../widgets/messages/message_bubble.dart';
 import '../qr_scan/qr_screen.dart';
@@ -884,8 +885,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<(IconData, String, String)> items = [
       (Icons.devices_outlined, '设备管理', 'devices'),
       (Icons.folder_outlined, '文件管理', 'files'),
-      (Icons.upload_file_outlined, '导出数据', 'export'),
-      (Icons.settings_outlined, '设置', 'settings'),
+      (Icons.file_upload_outlined, '导出数据', 'export'),
+      (Icons.palette_outlined, '设置', 'settings'),
     ];
     return Positioned(
       top: MediaQuery.viewPaddingOf(context).top + 76,
@@ -939,12 +940,7 @@ class _HomeScreenState extends State<HomeScreen> {
           MaterialPageRoute(builder: (_) => const FileManagementScreen()),
         );
       case 'export':
-        try {
-          await DataService().exportJson();
-          if (mounted) Toast.success(context, '导出完成');
-        } catch (e) {
-          if (mounted) Toast.error(context, '导出失败：$e');
-        }
+        await runExportFlow(context);
       case 'settings':
         await Navigator.push(
           context,
@@ -1372,8 +1368,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         Toast.warning(context, '所选消息无文本可分享');
                         return;
                       }
-                      await SharePlus.instance
-                          .share(ShareParams(text: texts));
+                      await showShareSheet(context,
+                          title: '分享文本', text: texts);
                     },
             ),
             IconButton(
@@ -1383,13 +1379,30 @@ class _HomeScreenState extends State<HomeScreen> {
                   ? null
                   : () async {
                       final int count = _selected.length;
-                      await controller.deleteMessages(_selected.toList());
+                      final bool ok = await showConfirmDialog(
+                        context,
+                        title: '删除消息',
+                        content: '确定删除选中的 $count 条消息吗？',
+                        confirmText: '删除',
+                      );
+                      if (!ok || !mounted) return;
+                      final snapshots = await controller
+                          .deleteMessages(_selected.toList());
                       if (!mounted) return;
                       setState(() {
                         _selected.clear();
                         _multiModeFlag = false;
                       });
-                      Toast.success(context, '已删除 $count 条消息');
+                      Toast.show(
+                        context,
+                        '已删除 $count 条消息',
+                        type: ToastType.info,
+                        icon: Icons.delete_outline,
+                        duration: const Duration(seconds: 4),
+                        actionLabel: '撤销',
+                        onAction: () =>
+                            controller.restoreMessages(snapshots),
+                      );
                     },
             ),
           ],

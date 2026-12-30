@@ -165,11 +165,35 @@ class HomeController extends ChangeNotifier {
     await reload();
   }
 
-  Future<void> deleteMessages(List<String> ids) async {
+  /// 批量删除并返回快照列表（多选删除后可撤销恢复）
+  Future<List<DeletedSnapshot>> deleteMessages(List<String> ids) async {
+    final List<DeletedSnapshot> snapshots = [];
     for (final id in ids) {
+      final Message? m = _find(id);
+      if (m == null) continue;
+      snapshots.add(
+          DeletedSnapshot(m, m.isFile ? fileCache[m.content] : null));
       await _db.deleteMessage(id);
     }
     await reload();
+    return snapshots;
+  }
+
+  Future<void> restoreMessages(List<DeletedSnapshot> snapshots) async {
+    for (final snapshot in snapshots) {
+      if (snapshot.file != null) {
+        await _db.insertFile(snapshot.file!, ignoreConflict: true);
+      }
+      await _db.insertMessage(snapshot.message, ignoreConflict: true);
+    }
+    await reload();
+  }
+
+  /// 清除某台设备的全部消息记录，返回删除条数
+  Future<int> clearDeviceRecords(Device device) async {
+    final int count = await _db.clearDeviceRecords(device.deviceId);
+    await reload();
+    return count;
   }
 
   /// 转发：复制为一条新消息发往目标设备

@@ -1,12 +1,13 @@
 import 'dart:io';
-import '../../config/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import '../../models/file.dart';
 import '../../services/local/db_service.dart';
 import '../../services/local/storage_service.dart';
+import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/file_type_icon.dart';
+import '../../widgets/common/share_sheet.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_controller.dart';
 
@@ -56,23 +57,13 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
   }
 
   Future<void> _delete(FileModel f) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => GlassAlertDialog(
-        title: const Text('删除文件'),
-        content: Text('确定删除「${f.filename}」吗？本地文件将一并删除。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
+    final bool ok = await showConfirmDialog(
+      context,
+      title: '删除文件',
+      content: '确定删除「${f.filename}」吗？本地文件将一并删除。',
+      confirmText: '删除',
     );
-    if (ok != true) return;
+    if (!ok || !mounted) return;
     await StorageService().deleteFile(f.url);
     await DBService().deleteFile(f.id);
     if (!mounted) return;
@@ -150,10 +141,32 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
                                   maxLines: 1, overflow: TextOverflow.ellipsis),
                               subtitle: Text(
                                   '${f.formattedSize} · ${FileTypeIcon.labelFor(f.filename)} · ${f.createdAt.month}月${f.createdAt.day}日${exists ? '' : ' · 本地文件缺失'}'),
-                              trailing: IconButton(
-                                icon: const Icon(Icons.delete_outline,
-                                    color: Colors.red),
-                                onPressed: () => _delete(f),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.share_outlined),
+                                    tooltip: '分享',
+                                    onPressed: () {
+                                      if (!exists) {
+                                        Toast.warning(context, '本地文件不存在');
+                                        return;
+                                      }
+                                      showShareSheet(
+                                        context,
+                                        title: '分享文件',
+                                        filePath: f.url,
+                                        fileName: f.filename,
+                                      );
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        color: Colors.red),
+                                    tooltip: '删除',
+                                    onPressed: () => _delete(f),
+                                  ),
+                                ],
                               ),
                               onTap: () async {
                                 if (!exists) {

@@ -68,7 +68,7 @@ class ScanResultScreen extends StatelessWidget {
                         if (!context.mounted) return;
                         Toast.success(context, '已复制到剪贴板');
                       },
-                      icon: const Icon(Icons.copy, color: Colors.grey),
+                      icon: const Icon(Icons.content_copy_outlined, color: Colors.grey),
                       label: const Text('复制文本'),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
@@ -117,7 +117,7 @@ class ScanResultScreen extends StatelessWidget {
                                 if (!context.mounted) return;
                                 Toast.success(context, '已复制到剪贴板');
                               },
-                              icon: const Icon(Icons.copy, color: Colors.grey),
+                              icon: const Icon(Icons.content_copy_outlined, color: Colors.grey),
                               label: const Text('复制链接'),
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size.fromHeight(48),

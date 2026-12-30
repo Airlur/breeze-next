@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../utils/logger.dart';
+import '../../widgets/common/confirm_dialog.dart';
 import 'package:logger/logger.dart';
 import 'dart:async';
 
@@ -46,7 +47,15 @@ class _LogScreenState extends State<LogScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.clear_all),
-            onPressed: () {
+            tooltip: '清除日志',
+            onPressed: () async {
+              final bool ok = await showConfirmDialog(
+                context,
+                title: '清除日志',
+                content: '确定清除全部运行日志吗？',
+                confirmText: '清除',
+              );
+              if (!ok || !mounted) return;
               setState(() {
                 AppLogger.clear();
               });
@@ -62,7 +71,7 @@ class _LogScreenState extends State<LogScreen> {
               controller: _searchController,
               decoration: InputDecoration(
                 hintText: '搜索日志...',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search_outlined),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),

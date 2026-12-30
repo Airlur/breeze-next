@@ -3,10 +3,11 @@ import 'package:provider/provider.dart';
 import '../../models/file.dart';
 import '../../services/local/db_service.dart';
 import '../../services/local/storage_service.dart';
+import '../../widgets/common/confirm_dialog.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_controller.dart';
 
-/// 云端存储详情：用量/分类为模拟，清理大文件真实删除本地文件
+/// 云端存储：用量/分类为模拟，清理大文件真实删除本地文件（布局块6再对原型）
 class CloudStorageScreen extends StatefulWidget {
   const CloudStorageScreen({super.key});
 
@@ -40,7 +41,7 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
   int get _used => _files.fold(0, (s, f) => s + f.size);
 
   Map<String, int> get _byCategory {
-    final map = <String, int>{'图片': 0, '视频': 0, '音频': 0, '文档及其他': 0};
+    final map = <String, int>{'图片': 0, '视频': 0, '文件': 0, '音频': 0};
     for (final f in _files) {
       if (f.isImage) {
         map['图片'] = map['图片']! + f.size;
@@ -49,7 +50,7 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
       } else if (f.isAudio) {
         map['音频'] = map['音频']! + f.size;
       } else {
-        map['文档及其他'] = map['文档及其他']! + f.size;
+        map['文件'] = map['文件']! + f.size;
       }
     }
     return map;
@@ -65,6 +66,13 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
   }
 
   Future<void> _deleteFile(FileModel f) async {
+    final bool ok = await showConfirmDialog(
+      context,
+      title: '删除文件',
+      content: '确定删除「${f.filename}」吗？本地文件将一并删除。',
+      confirmText: '删除',
+    );
+    if (!ok || !mounted) return;
     await StorageService().deleteFile(f.url);
     await DBService().deleteFile(f.id);
     if (!mounted) return;
@@ -81,10 +89,10 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
       '图片': Color(0xFF4A90D9),
       '视频': Color(0xFF9B6DD6),
       '音频': Color(0xFF43A047),
-      '文档及其他': Color(0xFFF2B705),
+      '文件': Color(0xFFF2B705),
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('云端存储详情')),
+      appBar: AppBar(title: const Text('云端存储')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -146,7 +154,7 @@ class _CloudStorageScreenState extends State<CloudStorageScreen> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const Text('大文件清理（真实删除本地文件）',
+                const Text('清理大文件（真实删除本地文件）',
                     style:
                         TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 10),

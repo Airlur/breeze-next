@@ -184,14 +184,14 @@ class DBService {
     await db.delete('devices', where: 'id = ?', whereArgs: [id]);
   }
 
-  /// 清除设备记录（保留本机 deviceId 对应记录由调用方决定）
-  Future<void> clearDevices({String? keepDeviceId}) async {
+  /// 清除某台设备的全部消息记录（发送或定向到该设备的），返回删除条数。
+  /// 只清记录，不删设备本身（移除设备走 deleteDevice）。
+  Future<int> clearDeviceRecords(String deviceId) async {
     final db = await database;
-    if (keepDeviceId == null) {
-      await db.delete('devices');
-    } else {
-      await db.delete('devices',
-          where: 'device_id != ?', whereArgs: [keepDeviceId]);
-    }
+    return db.delete(
+      'messages',
+      where: 'sender_device_id = ? OR target_device_id = ?',
+      whereArgs: [deviceId, deviceId],
+    );
   }
 }

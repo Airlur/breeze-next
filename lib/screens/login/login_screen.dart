@@ -171,7 +171,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     onPressed: _scanLogin,
-                    icon: const Icon(Icons.qr_code_scanner_outlined),
+                    icon: const Icon(Icons.center_focus_weak),
                     label: const Text('扫码登录'),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size.fromHeight(52),

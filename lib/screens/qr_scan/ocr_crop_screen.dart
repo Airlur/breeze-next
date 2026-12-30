@@ -169,7 +169,7 @@ class _OcrCropScreenState extends State<OcrCropScreen> {
                               Clipboard.setData(ClipboardData(text: _ocrResultText));
                               ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制')));
                             },
-                            child: const Icon(Icons.copy, size: 20, color: Colors.blue),
+                            child: const Icon(Icons.content_copy_outlined, size: 20, color: Colors.blue),
                           ),
                       ],
                     ),
