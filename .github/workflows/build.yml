@@ -53,7 +53,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build APK (release, debug signing fallback)
-        run: flutter build apk --release
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Locate APK
         id: apk
