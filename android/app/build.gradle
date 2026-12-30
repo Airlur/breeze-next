@@ -58,6 +58,16 @@ android {
         }
     }
 
+    // 按 ABI 拆分且只保留 arm64-v8a，确保 ML Kit 等原生库也只有单架构
+    splits {
+        abi {
+            enable true
+            reset()
+            include "arm64-v8a"
+            universalApk false
+        }
+    }
+
     packaging {
         jniLibs {
             // 压缩 so，保持与旧版本相近的 apk 体积
