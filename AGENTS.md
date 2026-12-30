@@ -82,7 +82,7 @@
 - 用户指南用简体中文说明
 ## breeze-next 第一阶段（2026-12-30）
 - 包名 com.airlur.breeze_next，应用名 Breeze，版本 0.1.0-beta.1+1；pubspec name 保留 breeze 减少 import 风险。
-- 主题四套+跟随系统（config/theme.dart + services/local/app_settings.dart 持久化）；登录为本地模拟校验，默认服务器 https://breeze.fnc.de5.net。
+- 主题四套+跟随系统（config/theme.dart + services/local/app_settings.dart 持久化）；登录为本地模拟校验，默认服务器 https://breeze.example.com。
 - 主界面/消息/输入/设置重写：screens/home、screens/login、screens/settings、widgets/messages/message_bubble.dart；扫码/OCR/QR（screens/qr_scan）原样保留。
 - DB v2：messages.target_device_id、devices.is_online，onUpgrade 容错迁移；模拟设备种子 sim-*，在线/云端用量/改密码/清云端为模拟并在 UI 标注。
 - 语音：record ^6.1.1 + audioplayers ^6.5.0；右滑二维码、左滑删除撤销。
