@@ -2,9 +2,6 @@ buildscript {
     ext.kotlin_version = '2.1.0'
     repositories {
         // 构建工具的仓库源
-        maven { url = uri("https://maven.aliyun.com/repository/central") }
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
         google()
         mavenCentral()
     }
@@ -18,9 +15,6 @@ buildscript {
 allprojects {
     repositories {
         // 项目依赖的仓库源
-        maven { url = uri("https://maven.aliyun.com/repository/central") }
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
         google()
         mavenCentral()
     }
