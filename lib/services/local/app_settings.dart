@@ -4,7 +4,7 @@ import '../../config/theme.dart';
 
 /// 全局设置：主题、登录态、头像形状、通知频道等，SharedPreferences 持久化
 class AppSettings extends ChangeNotifier {
-  static const String defaultServer = 'https://breeze.fnc.de5.net';
+  static const String defaultServer = 'https://breeze.example.com';
 
   AppThemeMode themeMode = AppThemeMode.system;
   bool avatarCircle = false; // false 方形，true 圆形
