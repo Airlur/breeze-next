@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/file.dart';
 import '../../models/message.dart';
+import '../common/file_type_icon.dart';
 import '../common/toast.dart';
 
 /// 单条消息：自己右对齐、其他设备左对齐，含头像/设备名/时间
@@ -191,7 +192,7 @@ class MessageBubble extends StatelessWidget {
 
     final FileModel? f = file;
     if (f == null) {
-      return _fileCard(context, dark, '文件信息缺失', '', Icons.broken_image_outlined);
+      return _fileCard(context, dark, '文件信息缺失', '');
     }
     if (message.type == 'voice' || f.isAudio) {
       return _VoiceBubble(file: f, isSelf: isSelf);
@@ -205,26 +206,20 @@ class MessageBubble extends StatelessWidget {
             File(f.url),
             width: 220,
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _fileCard(
-                context, dark, f.filename, f.formattedSize, Icons.image_outlined),
+            errorBuilder: (_, __, ___) =>
+                _fileCard(context, dark, f.filename, f.formattedSize),
           ),
         ),
       );
     }
     return GestureDetector(
       onTap: () => _openFile(context, f),
-      child: _fileCard(
-        context,
-        dark,
-        f.filename,
-        f.formattedSize,
-        f.isVideo ? Icons.movie_outlined : Icons.insert_drive_file_outlined,
-      ),
+      child: _fileCard(context, dark, f.filename, f.formattedSize),
     );
   }
 
-  Widget _fileCard(
-      BuildContext context, bool dark, String name, String size, IconData icon) {
+  /// 文件卡片：左侧 TG 折角格式图标（块2，与文件管理列表共用）
+  Widget _fileCard(BuildContext context, bool dark, String name, String size) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -235,15 +230,7 @@ class MessageBubble extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: dark ? Colors.white12 : Colors.black.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: Icon(icon, size: 22),
-          ),
+          FileTypeIcon(filename: name, size: 46),
           const SizedBox(width: 10),
           Flexible(
             child: Column(

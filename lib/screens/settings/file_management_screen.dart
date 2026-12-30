@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../models/file.dart';
 import '../../services/local/db_service.dart';
 import '../../services/local/storage_service.dart';
+import '../../widgets/common/file_type_icon.dart';
 import '../../widgets/common/toast.dart';
 import '../home/home_controller.dart';
 
@@ -43,31 +44,6 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
   }
 
   int get _totalSize => _files.fold(0, (sum, f) => sum + f.size);
-
-  IconData _iconFor(FileModel f) {
-    if (f.isImage) return Icons.image_outlined;
-    if (f.isVideo) return Icons.movie_outlined;
-    if (f.isAudio) return Icons.audiotrack_outlined;
-    switch (f.extension) {
-      case 'pdf':
-        return Icons.picture_as_pdf_outlined;
-      case 'doc':
-      case 'docx':
-      case 'txt':
-      case 'md':
-        return Icons.description_outlined;
-      case 'xls':
-      case 'xlsx':
-      case 'csv':
-        return Icons.table_chart_outlined;
-      case 'zip':
-      case 'rar':
-      case '7z':
-        return Icons.folder_zip_outlined;
-      default:
-        return Icons.insert_drive_file_outlined;
-    }
-  }
 
   String _fmtSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -168,11 +144,11 @@ class _FileManagementScreenState extends State<FileManagementScreen> {
                           return Card(
                             margin: EdgeInsets.zero,
                             child: ListTile(
-                              leading: Icon(_iconFor(f), size: 30),
+                              leading: FileTypeIcon(filename: f.filename, size: 42),
                               title: Text(f.filename,
                                   maxLines: 1, overflow: TextOverflow.ellipsis),
                               subtitle: Text(
-                                  '${f.formattedSize} · ${f.createdAt.month}月${f.createdAt.day}日${exists ? '' : ' · 本地文件缺失'}'),
+                                  '${f.formattedSize} · ${FileTypeIcon.labelFor(f.filename)} · ${f.createdAt.month}月${f.createdAt.day}日${exists ? '' : ' · 本地文件缺失'}'),
                               trailing: IconButton(
                                 icon: const Icon(Icons.delete_outline,
                                     color: Colors.red),

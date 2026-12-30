@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -17,6 +15,7 @@ import '../../models/message.dart';
 import '../../services/local/app_settings.dart';
 import '../../services/local/data_service.dart';
 import '../../utils/shortcut_handler.dart';
+import '../../widgets/attach/attachment_sheet.dart';
 import '../../widgets/common/toast.dart';
 import '../../widgets/messages/message_bubble.dart';
 import '../qr_scan/qr_screen.dart';
@@ -41,7 +40,6 @@ class _HomeScreenState extends State<HomeScreen> {
   final AudioRecorder _recorder = AudioRecorder();
 
   bool _searchOpen = false;
-  bool _attachOpen = false;
   bool _recording = false;
   int _recordSeconds = 0;
   Timer? _recordTimer;
@@ -205,42 +203,34 @@ class _HomeScreenState extends State<HomeScreen> {
     if (text.isEmpty) return;
     final String? target = _effectiveTargetId;
     _inputController.clear();
-    setState(() => _attachOpen = false);
     await context
         .read<HomeController>()
         .sendTextMessage(text, targetDeviceId: target);
   }
 
-  Future<void> _pickAttachment(String kind) async {
-    setState(() => _attachOpen = false);
+  /// 点加号打开 TG 式附件弹层（块2），选中后逐个真实落库发送
+  Future<void> _openAttachmentSheet() async {
+    _inputFocus.unfocus();
+    final List<PickedAttachment>? picked =
+        await showAttachmentSheet(context);
+    if (!mounted || picked == null || picked.isEmpty) return;
     final controller = context.read<HomeController>();
     final String? target = _effectiveTargetId;
-    try {
-      String? path;
-      if (kind == 'image') {
-        final XFile? f =
-            await ImagePicker().pickImage(source: ImageSource.gallery);
-        path = f?.path;
-      } else if (kind == 'video') {
-        final XFile? f =
-            await ImagePicker().pickVideo(source: ImageSource.gallery);
-        path = f?.path;
-      } else if (kind == 'audio') {
-        final FilePickerResult? r = await FilePicker.platform.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac'],
+    int sent = 0;
+    for (final PickedAttachment item in picked) {
+      try {
+        await controller.sendFileMessage(
+          item.path,
+          targetDeviceId: target,
+          displayName: item.name,
         );
-        path = r?.files.first.path;
-      } else {
-        final FilePickerResult? r =
-            await FilePicker.platform.pickFiles(type: FileType.any);
-        path = r?.files.first.path;
+        sent++;
+      } catch (e) {
+        if (mounted) Toast.error(context, '发送失败：${item.name}');
       }
-      if (path == null || !mounted) return;
-      await controller.sendFileMessage(path, targetDeviceId: target);
-      if (mounted) Toast.success(context, '文件已发送（本地）');
-    } catch (e) {
-      if (mounted) Toast.error(context, '选择文件失败：$e');
+    }
+    if (mounted && sent > 0) {
+      Toast.success(context, sent == 1 ? '文件已发送（本地）' : '已发送 $sent 个文件（本地）');
     }
   }
 
@@ -1027,19 +1017,6 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_attachOpen)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _attachItem(Icons.image_outlined, '图片', 'image'),
-                  _attachItem(Icons.insert_drive_file_outlined, '文件', 'file'),
-                  _attachItem(Icons.movie_outlined, '视频', 'video'),
-                  _attachItem(Icons.audiotrack_outlined, '音频', 'audio'),
-                ],
-              ),
-            ),
           if (_mentionDevice != null || settings.targetDeviceId != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -1090,14 +1067,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     width: 38,
                     height: 40,
                     child: IconButton(
-                      icon: Icon(
-                        _attachOpen ? Icons.close : Icons.add,
-                        size: 24,
-                      ),
+                      icon: const Icon(Icons.add, size: 24),
                       tooltip: '附件',
                       padding: EdgeInsets.zero,
-                      onPressed: () =>
-                          setState(() => _attachOpen = !_attachOpen),
+                      onPressed: _openAttachmentSheet,
                     ),
                   ),
                   Expanded(
@@ -1176,32 +1149,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _attachItem(IconData icon, String label, String kind) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => _pickAttachment(kind),
-      child: SizedBox(
-        width: 72,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(icon, size: 26),
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 12)),
-          ],
-        ),
       ),
     );
   }

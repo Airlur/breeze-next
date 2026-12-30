@@ -24,6 +24,10 @@ dependencies:
 
   # UI 组件
   qr_flutter: ^4.1.0
+  flutter_svg: ^2.0.10
+
+  # 相册读取（块2 TG 式附件弹层：网格预览/多选）
+  photo_manager: ^3.6.0
 
   # 语音录制与播放
   record: ^6.1.1
@@ -56,3 +60,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/file_icons/
