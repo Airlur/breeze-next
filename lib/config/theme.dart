@@ -498,6 +498,9 @@ class GlassBackground extends StatelessWidget {
 /// 自动降级为染色模糊）；开关关或经典主题走 [_LegacyGlassCard]
 /// 旧实现（半透明 + BackdropFilter，经典为实色），形状布局不变。
 /// interactive 不开（保持默认 false），避免玻璃抢顶栏/输入框手势。
+/// beta.6 深色适配：参数按明暗分开（见 [_liquidSettings]），深色
+/// 不再套浅色的白 tint + 正 veilAdapt（那会在深底上把胶囊刷成
+/// 亮白），改用包内 dark 预设的深 tint + 负 veilAdapt。
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -533,10 +536,10 @@ class GlassCard extends StatelessWidget {
             child: child,
           );
         }
+        final bool dark = Theme.of(context).brightness == Brightness.dark;
         return LiquidGlass(
           radius: radius,
-          settings:
-              LiquidGlassSettings.regular.copyWith(frost: 6, veil: 0.3),
+          settings: _liquidSettings(dark: dark, radius: radius),
           child: Padding(
             padding: padding ?? EdgeInsets.zero,
             child: child,
@@ -545,6 +548,68 @@ class GlassCard extends StatelessWidget {
       },
     );
   }
+}
+
+/// liquid_glass_simple 0.2.x 的 LiquidGlassSettings（pub.dev 文档
+/// 核对：预设 regular/clear/dark/lens，copyWith 字段 rimWidth/depth/
+/// curve/refractiveIndex/dispersion/frost/tint/veil/veilAdapt/
+/// saturation/rimLight/rimLightWidth/innerGlow/outline/shadowColor）。
+///
+/// 明暗分开的原因：regular 预设 tint 纯白、veilAdapt +0.4（包文档：
+/// 正值在深色内容上加厚 veil，专为浅色玻璃设计）。beta.5 深色也套
+/// regular.copyWith(veil: 0.3)，白 veil 在深底上叠加自适应加厚，
+/// 顶栏/输入胶囊因此亮白。深色改以 dark 预设为底（tint 0xFF14161F、
+/// veil 0.62、veilAdapt -0.25 负值在亮内容上加厚、rimLight 0.32），
+/// 胶囊呈深石板色，只靠边缘高光与细描边从深底里浮出来；Web/Skia
+/// 降级的染色模糊同样吃 tint/veil，深色回退也不会发白。
+///
+/// 效果调明显（相对 beta.5 的 frost 6 / 其余全默认）：frost 降到
+/// 3.5~4 让折射不被模糊糊掉，depth 34→52、refractiveIndex
+/// 1.5→1.62、curve 3.6→4.2 加大边缘弯折，dispersion 0→0.12 给
+/// 边缘一点色散，rimLight 提到 0.75~0.85、rimLightWidth 1.1→1.6、
+/// innerGlow 0.04→0.08~0.10 让高光边看得见。rimWidth 包文档注明
+/// 不超过圆角半径，按 radius 收（顶栏 26 / 输入 30 时约 24~26，
+/// 默认 16 时约 14.7），不写死大值。
+LiquidGlassSettings _liquidSettings(
+    {required bool dark, required double radius}) {
+  final double rimWidth = (radius * 0.92).clamp(12.0, 26.0).toDouble();
+  if (dark) {
+    return LiquidGlassSettings.dark.copyWith(
+      rimWidth: rimWidth,
+      depth: 52,
+      curve: 4.2,
+      refractiveIndex: 1.62,
+      dispersion: 0.12,
+      frost: 4,
+      // 深 tint + 中等 veil：压得住滚过胶囊下方的亮消息，又不至于
+      // 把折射全盖成实色；veilAdapt 保持 dark 预设的负值方向。
+      tint: const Color(0xFF171A21),
+      veil: 0.55,
+      veilAdapt: -0.3,
+      saturation: 1.2,
+      rimLight: 0.75,
+      rimLightWidth: 1.6,
+      innerGlow: 0.08,
+      outline: const Color(0x33FFFFFF),
+      shadowColor: const Color(0x59000000),
+    );
+  }
+  return LiquidGlassSettings.regular.copyWith(
+    rimWidth: rimWidth,
+    depth: 52,
+    curve: 4.2,
+    refractiveIndex: 1.62,
+    dispersion: 0.12,
+    frost: 3.5,
+    tint: Colors.white,
+    veil: 0.28,
+    veilAdapt: 0.35,
+    saturation: 1.35,
+    rimLight: 0.85,
+    rimLightWidth: 1.6,
+    innerGlow: 0.10,
+    outline: const Color(0x1F141830),
+  );
 }
 
 /// 旧版玻璃卡片（beta.4 及以前）：半透明 + 背景模糊 + 高光边 + 悬浮阴影，

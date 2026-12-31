@@ -54,7 +54,13 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _holdActive = false;
   bool _holdCancelArmed = false;
   bool _holdTranscribeArmed = false;
-  double _holdDx = 0;
+  // 按住说话手指的全局坐标：取消/转文字按手指是否进入底部弧区判断，
+  // 不再用横向位移阈值；_holdOrigin 为长按起点，气泡跟手用相对位移
+  Offset? _holdFinger;
+  Offset? _holdOrigin;
+  double get _holdDx => (_holdFinger != null && _holdOrigin != null)
+      ? _holdFinger!.dx - _holdOrigin!.dx
+      : 0;
   // 停止录音后的待发送语音（不假装转文字，确认后再发送）
   bool _recordPending = false;
   String? _pendingRecordPath;
@@ -135,7 +141,25 @@ class _HomeScreenState extends State<HomeScreen> {
       _mentionDevice = device;
       _mentionPopOpen = false;
     });
+    _focusInput();
+  }
+
+  /// 可靠获焦并弹出系统键盘：发送后用户主动关掉输入法时焦点往往还在，
+  /// 此时 requestFocus() 是空操作、键盘不会再弹，必须显式通知系统显示；
+  /// 未获焦时先 requestFocus，再在下一帧补发显示（等输入连接建好）。
+  void _focusInput() {
+    if (_inputFocus.hasFocus) {
+      // 焦点还在、只是键盘被主动关掉：直接通知系统重新显示
+      SystemChannels.textInput.invokeMethod('TextInput.show');
+      return;
+    }
     _inputFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _inputFocus.hasFocus) {
+        SystemChannels.textInput.invokeMethod('TextInput.show');
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   String? get _effectiveTargetId =>
@@ -640,7 +664,7 @@ class _HomeScreenState extends State<HomeScreen> {
     SystemChannels.textInput.invokeMethod('TextInput.hide');
   }
 
-  void _holdStart() {
+  void _holdStart(Offset globalPosition) {
     if (_recording || _recordPending) return;
     HapticFeedback.mediumImpact();
     _dismissKeyboard(); // 长按开始先收键盘，再进按住说话
@@ -648,7 +672,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _holdActive = true;
       _holdCancelArmed = false;
       _holdTranscribeArmed = false;
-      _holdDx = 0;
+      _holdFinger = globalPosition;
+      _holdOrigin = globalPosition;
       _mentionPopOpen = false;
       _devicePopOpen = false;
       _menuOpen = false;
@@ -656,20 +681,62 @@ class _HomeScreenState extends State<HomeScreen> {
     _startRecord(hold: true);
   }
 
-  void _holdMove(double dx) {
+  /// 底部弧区几何（浮层绘制与手指命中共用同一套，保证所见即所触发）：
+  /// 面板贴底高约屏高 24.5%，左右弧区为倾斜大块、内端半圆，
+  /// 大半伸出屏外；最底为深灰半弧。
+  ({double panelH, Rect leftZone, Rect rightZone})
+      _holdGeometry(Size screen) {
+    final double w = screen.width;
+    final double panelH = (screen.height * 0.245).clamp(185.0, 250.0);
+    final double zoneH = (panelH * 0.52).clamp(92.0, 118.0);
+    final double zoneTop = screen.height - panelH + panelH * 0.10;
+    final double zoneW = w * 0.64;
+    return (
+      panelH: panelH,
+      leftZone: Rect.fromLTWH(-w * 0.16, zoneTop, zoneW, zoneH),
+      rightZone: Rect.fromLTWH(w * 0.52, zoneTop, zoneW, zoneH),
+    );
+  }
+
+  /// 弧区在全局坐标下的真实形状路径（与 ClipPath 绘制的局部路径一致，
+  /// 再按区中心旋转、平移到全局）；armed 时按放大后的形状判定，
+  /// 手指贴边时不反复进出闪烁。
+  Path _holdZoneGlobalPath(Rect rect, {required bool isLeft, bool armed = false}) {
+    final Path local = _HoldZoneClipper(isLeft: isLeft)
+        .getClip(rect.size);
+    final double angle = isLeft ? -0.10 : 0.10;
+    final Offset center = rect.center;
+    final Matrix4 m = Matrix4.identity()
+      ..translateByDouble(center.dx, center.dy, 0, 1)
+      ..rotateZ(angle)
+      ..scaleByDouble(armed ? 1.07 : 1.0, armed ? 1.07 : 1.0, 1, 1)
+      ..translateByDouble(-rect.width / 2, -rect.height / 2, 0, 1);
+    return local.transform(m.storage);
+  }
+
+  void _holdMove(Offset globalPosition) {
     if (!_holdActive) return;
-    final bool cancel = dx < -70;
-    final bool transcribe = dx > 70;
+    final Size screen = MediaQuery.sizeOf(context);
+    final geo = _holdGeometry(screen);
+    // 手指全局坐标进入哪块弧区就触发哪块，不用横向位移阈值
+    final bool cancel = _holdZoneGlobalPath(geo.leftZone,
+            isLeft: true, armed: _holdCancelArmed)
+        .contains(globalPosition);
+    final bool transcribe = !cancel &&
+        _holdZoneGlobalPath(geo.rightZone,
+                isLeft: false, armed: _holdTranscribeArmed)
+            .contains(globalPosition);
     if (cancel != _holdCancelArmed || transcribe != _holdTranscribeArmed) {
-      // 进入/退出取消、转文字区时震一下，和 QQ 一样给明确反馈
+      // 进入/退出取消、转文字区时震一下，和微信一样给明确反馈
       HapticFeedback.selectionClick();
     }
     if (mounted &&
         (cancel != _holdCancelArmed ||
             transcribe != _holdTranscribeArmed ||
-            (dx - _holdDx).abs() > 2)) {
+            _holdFinger == null ||
+            (globalPosition - _holdFinger!).distance > 2)) {
       setState(() {
-        _holdDx = dx;
+        _holdFinger = globalPosition;
         _holdCancelArmed = cancel;
         _holdTranscribeArmed = transcribe;
       });
@@ -679,9 +746,15 @@ class _HomeScreenState extends State<HomeScreen> {
   void _holdEnd() {
     final bool wasActive = _holdActive;
     if (mounted) {
-      setState(() => _holdActive = false);
+      setState(() {
+        _holdActive = false;
+        _holdFinger = null;
+        _holdOrigin = null;
+      });
     } else {
       _holdActive = false;
+      _holdFinger = null;
+      _holdOrigin = null;
     }
     if (!wasActive || !_recording) return;
     if (_holdCancelArmed) {
@@ -1148,7 +1221,7 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
     textController.dispose();
-    if (mounted) _inputFocus.requestFocus();
+    if (mounted) _focusInput();
   }
 
   /// 返回键：先关浮层/搜索/多选/设备视图，都没有时退到后台保活
@@ -1271,32 +1344,35 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 微信结构按住说话浮层（气泡蓝色，不用微信绿）：
-  /// 全屏暗化，中央蓝气泡（波形+秒数+下尖角）跟手指横移，
-  /// 左滑缩小变红、右滑展开宽条显示占位文字+右下小波形；
-  /// 底部左右两块弧形倾斜大区（取消 / 滑到这里 转文字），
-  /// 滑入对应区时该区变白底黑字；最底大弧。
+  /// 微信结构按住说话浮层（气泡蓝色，不用微信绿，参考 2026-12-31 微信图）：
+  /// 全屏暗化，中央蓝气泡（波形+秒数+下尖角）跟手指横移；
+  /// 底部贴底大弧面板：左右两块真弧线大区（取消 / 滑到这里 转文字），
+  /// 手指滑入哪块哪块弹跳放大变白高亮，气泡随之变红缩小 / 展开宽条；
+  /// 面板最底为深灰半弧，与左右区灰色明确区分。
   Widget _holdVoiceOverlay() {
     final Size screen = MediaQuery.sizeOf(context);
     final double w = screen.width;
+    final geo = _holdGeometry(screen);
     final String hint = _holdCancelArmed
         ? '松手 取消'
         : (_holdTranscribeArmed ? '松手 编辑' : '松手 发语音');
     final Color bubbleColor =
         _holdCancelArmed ? const Color(0xFFE5484D) : const Color(0xFF0A9CFF);
-    // 气泡尺寸随滑动连续变化：中性约屏宽 46% 高 90，
-    // 左滑缩小到约 26%，右滑展开到约 92% 宽条
-    final double leftF = (-_holdDx / 90).clamp(0.0, 1.0).toDouble();
-    final double rightF = (_holdDx / 90).clamp(0.0, 1.0).toDouble();
-    final double bubbleW = _holdDx < 0
-        ? w * (0.46 - 0.20 * leftF)
-        : w * (0.46 + 0.46 * rightF);
-    final double bubbleH = 90 + 14 * rightF;
-    // 气泡跟手指横移（阻尼 0.75，范围明显大于旧版 ±56）；
-    // 右滑展开后逐渐回正居中，避免宽条溢出屏幕
-    final double shift = _holdDx < 0
-        ? (_holdDx * 0.75).clamp(-w * 0.34, 0).toDouble()
-        : (_holdDx * 0.55 * (1 - 0.75 * rightF)).clamp(0, w * 0.20).toDouble();
+    // 气泡尺寸按状态：中性约屏宽 54%，滑入取消区缩小到约 30% 变红，
+    // 滑入转文字区展开到约 92% 宽条（AnimatedContainer 平滑过渡）
+    final double bubbleW = _holdCancelArmed
+        ? w * 0.30
+        : (_holdTranscribeArmed ? w * 0.92 : w * 0.54);
+    final double bubbleH = _holdTranscribeArmed ? 108 : 96;
+    // 蓝气泡跟手横移（阻尼 0.8），并钳制在屏内不溢出；
+    // 展开宽条时自然回正居中
+    final double maxShift =
+        math.max(0, w / 2 - bubbleW / 2 - 12).toDouble();
+    final double shift = (_holdDx * 0.8).clamp(-maxShift, maxShift).toDouble();
+    // 红气泡波形减条：17 条抽稀到 6 条，小气泡里不挤
+    final List<double> redLevels = [
+      for (int i = 0; i < _waveLevels.length; i += 3) _waveLevels[i],
+    ];
     return Positioned.fill(
       child: IgnorePointer(
         child: Stack(
@@ -1308,46 +1384,36 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: Colors.black.withValues(alpha: 0.45),
               ),
             ),
-            // 最底大弧
-            Positioned(
-              left: -w * 0.30,
-              right: -w * 0.30,
-              bottom: -150,
-              height: 225,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.30),
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.elliptical(w * 0.80, 115),
-                  ),
-                ),
-              ),
-            ),
-            // 底部左大区：取消（弧形倾斜大块）
-            _holdBottomZone(
-              left: -w * 0.14,
-              width: w * 0.62,
-              angle: -0.11,
-              label: '取消',
-              armed: _holdCancelArmed,
-              align: Alignment.centerRight,
-              labelPadding: const EdgeInsets.only(right: 48),
-            ),
-            // 底部右大区：滑到这里 转文字
-            _holdBottomZone(
-              right: -w * 0.14,
-              width: w * 0.62,
-              angle: 0.11,
-              label: '滑到这里 转文字',
-              armed: _holdTranscribeArmed,
-              align: Alignment.centerLeft,
-              labelPadding: const EdgeInsets.only(left: 30),
-            ),
-            // 气泡 + 提示（随手指横移）
+            // 底部贴底大弧面板：面板底色 + 最底深灰半弧（CustomPaint 真弧线）
             Positioned(
               left: 0,
               right: 0,
-              bottom: screen.height * 0.30,
+              bottom: 0,
+              height: geo.panelH,
+              child: CustomPaint(
+                painter: _HoldPanelPainter(),
+                size: Size(w, geo.panelH),
+              ),
+            ),
+            // 底部左弧区：取消（真弧线大区，滑入弹跳放大变白）
+            _holdBottomZone(
+              rect: geo.leftZone,
+              isLeft: true,
+              label: '取消',
+              armed: _holdCancelArmed,
+            ),
+            // 底部右弧区：滑到这里 转文字
+            _holdBottomZone(
+              rect: geo.rightZone,
+              isLeft: false,
+              label: '滑到这里 转文字',
+              armed: _holdTranscribeArmed,
+            ),
+            // 气泡 + 提示（跟手指横移，位于弧面板上方）
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: geo.panelH + 26,
               child: Transform.translate(
                 offset: Offset(shift, 0),
                 child: Column(
@@ -1358,8 +1424,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       clipBehavior: Clip.none,
                       children: [
                         AnimatedContainer(
-                          duration: const Duration(milliseconds: 140),
-                          curve: Curves.easeOut,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutBack,
                           width: bubbleW,
                           height: bubbleH,
                           padding: const EdgeInsets.symmetric(
@@ -1377,6 +1443,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                       width: bubbleW * 0.52,
                                       maxHeight: 34,
                                       color: Colors.white,
+                                      levels: _holdCancelArmed
+                                          ? redLevels
+                                          : _waveLevels,
+                                      barWidth: _holdCancelArmed ? 3.4 : 3,
                                     ),
                                     const SizedBox(width: 12),
                                     Text(
@@ -1395,7 +1465,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         // 下尖角：中性/取消居中，展开宽条时移到右下
                         AnimatedPositioned(
-                          duration: const Duration(milliseconds: 140),
+                          duration: const Duration(milliseconds: 220),
                           curve: Curves.easeOut,
                           left: _holdTranscribeArmed
                               ? bubbleW * 0.78
@@ -1404,7 +1474,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: Transform.rotate(
                             angle: math.pi / 4,
                             child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
+                              duration: const Duration(milliseconds: 220),
                               width: 14,
                               height: 14,
                               decoration: BoxDecoration(color: bubbleColor),
@@ -1483,42 +1553,48 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 底部弧形倾斜大区：未滑入灰半透明白字，滑入（armed）白底黑字。
+  /// 底部弧形大区：ClipPath 真弧线形状（上下边为弧、内端半圆），
+  /// 未滑入中灰底白字，手指滑入（armed）弹跳放大 + 白底黑字高亮。
+  /// 位置/尺寸/倾角与 _holdGeometry、命中判定共用同一几何。
   Widget _holdBottomZone({
-    double? left,
-    double? right,
-    required double width,
-    required double angle,
+    required Rect rect,
+    required bool isLeft,
     required String label,
     required bool armed,
-    required Alignment align,
-    required EdgeInsets labelPadding,
   }) {
     return Positioned(
-      left: left,
-      right: right,
-      bottom: 72,
-      width: width,
-      height: 112,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
       child: Transform.rotate(
-        angle: angle,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          alignment: align,
-          padding: labelPadding,
-          decoration: BoxDecoration(
-            color: armed
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.22),
-            borderRadius: BorderRadius.circular(56),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w500,
-              color: armed ? Colors.black : Colors.white,
+        angle: isLeft ? -0.10 : 0.10,
+        child: AnimatedScale(
+          // 滑入时以靠内一端为原点弹跳放大（spring 感的 easeOutBack 过冲）
+          scale: armed ? 1.07 : 1.0,
+          alignment: isLeft ? Alignment.centerRight : Alignment.centerLeft,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutBack,
+          child: ClipPath(
+            clipper: _HoldZoneClipper(isLeft: isLeft),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              alignment:
+                  isLeft ? Alignment.centerRight : Alignment.centerLeft,
+              padding: isLeft
+                  ? const EdgeInsets.only(right: 80)
+                  : const EdgeInsets.only(left: 36),
+              // 未滑入中灰，与面板底/最底深灰半弧拉开层次；滑入变白
+              color: armed ? Colors.white : const Color(0xFF5C5C5C),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w500,
+                  color: armed ? Colors.black : Colors.white,
+                ),
+              ),
             ),
           ),
         ),
@@ -1526,12 +1602,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 真波形条：约 17 条，高度由振幅电平驱动（静音接近最低）。
+  /// 真波形条：默认约 17 条（红气泡传抽稀后的 levels），
+  /// 高度由振幅电平驱动（静音接近最低）。
   Widget _waveBars({
     required double width,
     required double maxHeight,
     required Color color,
     double barWidth = 3,
+    List<double>? levels,
   }) {
     return SizedBox(
       width: width,
@@ -1540,7 +1618,7 @@ class _HomeScreenState extends State<HomeScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          for (final double level in _waveLevels)
+          for (final double level in (levels ?? _waveLevels))
             AnimatedContainer(
               duration: const Duration(milliseconds: 110),
               width: barWidth,
@@ -2264,7 +2342,7 @@ class _HomeScreenState extends State<HomeScreen> {
             behavior: HitTestBehavior.opaque,
             onTap: () {
               setState(() => _mentionDevice = null);
-              _inputFocus.requestFocus();
+              _focusInput();
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -2346,133 +2424,144 @@ class _HomeScreenState extends State<HomeScreen> {
               // 只有点麦克风的 Muse 式录音/待发送才切录音条
               child: ((_recording && !_holdRecording) || _recordPending)
                   ? _recordingBar(dark)
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                  : Stack(
+                      clipBehavior: Clip.none,
                       children: [
-                        PressScale(
-                          child: SizedBox(
-                            width: 38,
-                            height: 40,
-                            child: IconButton(
-                              icon: const Icon(Icons.add, size: 24),
-                              tooltip: '附件',
-                              padding: EdgeInsets.zero,
-                              onPressed: _openAttachmentSheet,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            PressScale(
+                              child: SizedBox(
+                                width: 38,
+                                height: 40,
+                                child: IconButton(
+                                  icon: const Icon(Icons.add, size: 24),
+                                  tooltip: '附件',
+                                  padding: EdgeInsets.zero,
+                                  onPressed: _openAttachmentSheet,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        Expanded(
-                          // 空输入框时 TextField 不接指针（IgnorePointer），
-                          // 由外层手势接管：点按才获焦弹键盘打字，
-                          // 长按先收键盘再按住说话，不弹键盘、不出选字弹窗；
-                          // 有字后恢复正常 TextField，选字/编辑不受影响
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _inputController.text.isEmpty
-                                ? () => _inputFocus.requestFocus()
-                                : null,
-                            onLongPressStart: _inputController.text.isEmpty
-                                ? (_) {
-                                    _dismissKeyboard();
-                                    _holdStart();
-                                  }
-                                : null,
-                            onLongPressMoveUpdate:
-                                _inputController.text.isEmpty
-                                    ? (details) => _holdMove(
-                                        details.offsetFromOrigin.dx)
+                            Expanded(
+                              // 空输入框时 TextField 不接指针（IgnorePointer），
+                              // 由外层手势接管：点按才获焦弹键盘打字，
+                              // 长按先收键盘再按住说话，不弹键盘、不出选字弹窗；
+                              // 有字后恢复正常 TextField，选字/编辑不受影响
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _inputController.text.isEmpty
+                                    ? _focusInput
                                     : null,
-                            onLongPressEnd: _inputController.text.isEmpty
-                                ? (_) => _holdEnd()
-                                : null,
-                            onLongPressCancel: _inputController.text.isEmpty
-                                ? _holdEnd
-                                : null,
-                            child: IgnorePointer(
-                              ignoring: _inputController.text.isEmpty,
-                              child: TextField(
-                                controller: _inputController,
-                                contextMenuBuilder: _chineseContextMenu,
-                                focusNode: _inputFocus,
-                                minLines: 1,
-                                maxLines: 4,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  height: 1.35,
-                                  color: dark
-                                      ? Colors.white
-                                      : const Color(0xFF101828),
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: '输入消息…',
-                                  hintStyle: TextStyle(
-                                    fontSize: 15,
-                                    color: dark
-                                        ? Colors.white60
-                                        : const Color(0xFF5B6472),
+                                onLongPressStart: _inputController.text.isEmpty
+                                    ? (details) {
+                                        _dismissKeyboard();
+                                        _holdStart(details.globalPosition);
+                                      }
+                                    : null,
+                                onLongPressMoveUpdate:
+                                    _inputController.text.isEmpty
+                                        ? (details) =>
+                                            _holdMove(details.globalPosition)
+                                        : null,
+                                onLongPressEnd: _inputController.text.isEmpty
+                                    ? (_) => _holdEnd()
+                                    : null,
+                                onLongPressCancel: _inputController.text.isEmpty
+                                    ? _holdEnd
+                                    : null,
+                                child: IgnorePointer(
+                                  ignoring: _inputController.text.isEmpty,
+                                  child: TextField(
+                                    controller: _inputController,
+                                    contextMenuBuilder: _chineseContextMenu,
+                                    focusNode: _inputFocus,
+                                    onTap: _focusInput,
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      height: 1.35,
+                                      color: dark
+                                          ? Colors.white
+                                          : const Color(0xFF101828),
+                                    ),
+                                    decoration: InputDecoration(
+                                      hintText: '输入消息…',
+                                      hintStyle: TextStyle(
+                                        fontSize: 15,
+                                        color: dark
+                                            ? Colors.white60
+                                            : const Color(0xFF5B6472),
+                                      ),
+                                      isDense: true,
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      contentPadding: EdgeInsets.fromLTRB(
+                                          4, 10, showExpand ? 30 : 4, 10),
+                                    ),
                                   ),
-                                  isDense: true,
-                                  filled: false,
-                                  border: InputBorder.none,
-                                  contentPadding:
-                                      const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                                ),
+                              ),
+                            ),
+                            // 麦克风：点按 Muse 式录音，长按微信式按住说话
+                            PressScale(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _toggleRecord,
+                                onLongPressStart: (details) {
+                                  _dismissKeyboard();
+                                  _holdStart(details.globalPosition);
+                                },
+                                onLongPressMoveUpdate: (details) =>
+                                    _holdMove(details.globalPosition),
+                                onLongPressEnd: (_) => _holdEnd(),
+                                onLongPressCancel: _holdEnd,
+                                child: const SizedBox(
+                                  width: 38,
+                                  height: 40,
+                                  child: Icon(Icons.mic_outlined, size: 22),
+                                ),
+                              ),
+                            ),
+                            PressScale(
+                              child: GestureDetector(
+                                onTap: _sendText,
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: dark ? Colors.white : Colors.black,
+                                  ),
+                                  child: Icon(
+                                    Icons.arrow_upward,
+                                    color: dark ? Colors.black : Colors.white,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        // 多行展开箭头：浮在输入框右上角，不占行宽
+                        if (showExpand)
+                          Positioned(
+                            top: -4,
+                            right: 78,
+                            child: PressScale(
+                              child: SizedBox(
+                                width: 30,
+                                height: 30,
+                                child: IconButton(
+                                  icon: const Icon(Icons.keyboard_arrow_up,
+                                      size: 24),
+                                  tooltip: '展开输入',
+                                  padding: EdgeInsets.zero,
+                                  onPressed: _expandInput,
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        if (showExpand)
-                          PressScale(
-                            child: SizedBox(
-                              width: 34,
-                              height: 40,
-                              child: IconButton(
-                                icon: const Icon(Icons.keyboard_arrow_up,
-                                    size: 26),
-                                tooltip: '展开输入',
-                                padding: EdgeInsets.zero,
-                                onPressed: _expandInput,
-                              ),
-                            ),
-                          ),
-                        // 麦克风：点按 Muse 式录音，长按微信式按住说话
-                        PressScale(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _toggleRecord,
-                            onLongPressStart: (_) {
-                              _dismissKeyboard();
-                              _holdStart();
-                            },
-                            onLongPressMoveUpdate: (details) =>
-                                _holdMove(details.offsetFromOrigin.dx),
-                            onLongPressEnd: (_) => _holdEnd(),
-                            onLongPressCancel: _holdEnd,
-                            child: const SizedBox(
-                              width: 38,
-                              height: 40,
-                              child: Icon(Icons.mic_outlined, size: 22),
-                            ),
-                          ),
-                        ),
-                        PressScale(
-                          child: GestureDetector(
-                            onTap: _sendText,
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: dark ? Colors.white : Colors.black,
-                              ),
-                              child: Icon(
-                                Icons.arrow_upward,
-                                color: dark ? Colors.black : Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                        ),
                       ],
                     ),
             ),
@@ -2592,4 +2681,89 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
+}
+
+/// 按住说话底部弧区形状：上下边为真弧线（二次贝塞尔），
+/// 靠屏幕中央一端为半圆，另一端伸出屏外（左区内端在右、右区内端在左）。
+/// 绘制与手指命中判定共用此路径，保证所见即所触发。
+class _HoldZoneClipper extends CustomClipper<Path> {
+  const _HoldZoneClipper({required this.isLeft});
+
+  final bool isLeft;
+
+  @override
+  Path getClip(Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    final Path path = Path();
+    if (isLeft) {
+      // 上弧边：自屏外左端弧向内端顶部
+      path.moveTo(0, h * 0.30);
+      path.quadraticBezierTo(w * 0.45, -h * 0.05, w - h / 2, 0);
+      // 内端半圆
+      path.arcToPoint(Offset(w - h / 2, h),
+          radius: Radius.circular(h / 2), clockwise: true);
+      // 下弧边回屏外
+      path.quadraticBezierTo(w * 0.45, h * 1.05, 0, h * 0.70);
+    } else {
+      path.moveTo(w, h * 0.30);
+      path.quadraticBezierTo(w * 0.55, -h * 0.05, h / 2, 0);
+      path.arcToPoint(Offset(h / 2, h),
+          radius: Radius.circular(h / 2), clockwise: false);
+      path.quadraticBezierTo(w * 0.55, h * 1.05, w, h * 0.70);
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_HoldZoneClipper oldClipper) =>
+      oldClipper.isLeft != isLeft;
+}
+
+/// 按住说话底部贴底面板：面板底色 + 最底深灰半弧（真弧线），
+/// 半弧上方一条更深的弧带、弧顶一条细高光，与左右中灰弧区分层。
+class _HoldPanelPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    // 面板底色
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFF404040),
+    );
+    // 最底深灰半弧：弧顶在面板约 64% 高处，两端落到面板底角
+    final double rise = h * 0.36;
+    final Path arc = Path()
+      ..moveTo(0, h)
+      ..quadraticBezierTo(w / 2, h - rise * 2, w, h)
+      ..close();
+    canvas.drawPath(arc, Paint()..color = const Color(0xFF1F1F1F));
+    // 半弧上方的弧带（比面板深、比半弧浅）
+    final Path band = Path()
+      ..moveTo(-12, h - 2)
+      ..quadraticBezierTo(w / 2, h - rise * 2 - 16, w + 12, h - 2);
+    canvas.drawPath(
+      band,
+      Paint()
+        ..color = const Color(0xFF2E2E2E)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 14,
+    );
+    // 弧顶细高光，勾出弧线轮廓
+    final Path edge = Path()
+      ..moveTo(0, h)
+      ..quadraticBezierTo(w / 2, h - rise * 2, w, h);
+    canvas.drawPath(
+      edge,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.10)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HoldPanelPainter oldDelegate) => false;
 }
