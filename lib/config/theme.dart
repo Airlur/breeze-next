@@ -1,10 +1,17 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_simple/liquid_glass_simple.dart';
 
 import 'app_route.dart';
 
 /// 账号头像 Hero 标签：主页顶栏头像 ↔ 设置页顶部头像共用（第三轮动画）。
 const String accountAvatarHeroTag = 'account-avatar';
+
+/// 液态玻璃试验开关的运行时镜像（beta.5）。
+/// 真值与持久化在 AppSettings.useLiquidGlassPkg，load/切换时同步到这里；
+/// GlassCard 监听它即时切换实现。放 theme.dart 是为了避免
+/// theme 反向 import app_settings 形成循环依赖。
+final ValueNotifier<bool> liquidGlassPkgEnabled = ValueNotifier<bool>(true);
 
 /// 明暗偏好（第二轮：与风格拆成两个独立开关，可任意组合）。
 enum AppBrightnessMode { system, light, dark }
@@ -423,10 +430,11 @@ class AppTheme {
   }
 }
 
-/// 玻璃背景：清透降饱和蓝灰渐变 + 同色系低饱和光晕，配合模糊。
-/// 第二轮降饱和：光晕透明度与色度都压低，背景只提供透光感不抢气泡。
-/// 第三轮主题渐变：常驻挂载，[visible] 控制 300ms 淡入淡出，
-/// 明暗切换时渐变/光晕颜色 300ms 插值，与 MaterialApp 的
+/// 玻璃背景：中性浅灰/深灰渐变（beta.5 去掉彩色光晕与全屏
+/// sigma60 BackdropFilter——全屏模糊是卡顿主因，且液态玻璃胶囊
+/// 需要干净底色衬托折射；背景本身不再做任何模糊）。
+/// 第三轮主题渐变保留：常驻挂载，[visible] 控制 300ms 淡入淡出，
+/// 明暗切换时渐变颜色 300ms 插值，与 MaterialApp 的
 /// themeAnimationDuration（300ms）同步，切主题不再硬跳。
 class GlassBackground extends StatelessWidget {
   final bool dark;
@@ -453,68 +461,27 @@ class GlassBackground extends StatelessWidget {
               opacity: visible ? 1 : 0,
               duration: _fade,
               curve: Curves.easeInOut,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: AnimatedContainer(
-                      duration: _fade,
-                      curve: Curves.easeInOut,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: dark
-                              ? const [
-                                  Color(0xFF10151F),
-                                  Color(0xFF18202E),
-                                  Color(0xFF0D1119),
-                                ]
-                              : const [
-                                  Color(0xFFE3EAF3),
-                                  Color(0xFFEDF1F7),
-                                  Color(0xFFDCE5F0),
-                                ],
-                        ),
-                      ),
-                    ),
+              child: AnimatedContainer(
+                duration: _fade,
+                curve: Curves.easeInOut,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    // 中性色阶、无蓝调：浅色白→浅灰，深色深灰→近黑
+                    colors: dark
+                        ? const [
+                            Color(0xFF232325),
+                            Color(0xFF171719),
+                            Color(0xFF0B0B0D),
+                          ]
+                        : const [
+                            Color(0xFFFFFFFF),
+                            Color(0xFFF2F2F5),
+                            Color(0xFFE9EBF0),
+                          ],
                   ),
-                  Positioned(
-                    top: -80,
-                    left: -70,
-                    child: _blob(
-                        280,
-                        dark
-                            ? const Color(0xFF2A3D59)
-                            : const Color(0xFFA9C0DA),
-                        dark ? 0.38 : 0.26),
-                  ),
-                  Positioned(
-                    top: 190,
-                    right: -100,
-                    child: _blob(
-                        240,
-                        dark
-                            ? const Color(0xFF33465F)
-                            : const Color(0xFFC2D2E4),
-                        dark ? 0.30 : 0.22),
-                  ),
-                  Positioned(
-                    bottom: -100,
-                    left: 30,
-                    child: _blob(
-                        280,
-                        dark
-                            ? const Color(0xFF22344C)
-                            : const Color(0xFFB4C8DE),
-                        dark ? 0.30 : 0.20),
-                  ),
-                  Positioned.fill(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -523,31 +490,72 @@ class GlassBackground extends StatelessWidget {
       ],
     );
   }
-
-  Widget _blob(double size, Color color, double alpha) {
-    return AnimatedContainer(
-      duration: _fade,
-      curve: Curves.easeInOut,
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: color.withValues(alpha: alpha),
-      ),
-    );
-  }
 }
 
-/// 玻璃卡片/胶囊容器（半透明 + 背景模糊 + 高光边 + 悬浮阴影）
-/// [glass] 为 false 时退化为实色表面（经典浅白/深深灰），形状与阴影一致，
-/// 供顶栏、输入框等悬浮胶囊在四套主题下共用同一套布局。
-/// 输入胶囊在玻璃下用更实的白色面，避免发灰。
+/// 玻璃卡片/胶囊容器，供顶栏、输入框等悬浮胶囊在四套主题下共用。
+/// beta.5 小范围试液态玻璃：液态玻璃主题且试验开关开时改用
+/// liquid_glass_simple 的 LiquidGlass（折射+边缘高光，Web/Skia
+/// 自动降级为染色模糊）；开关关或经典主题走 [_LegacyGlassCard]
+/// 旧实现（半透明 + BackdropFilter，经典为实色），形状布局不变。
+/// interactive 不开（保持默认 false），避免玻璃抢顶栏/输入框手势。
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
   final double radius;
   final bool glass;
   const GlassCard({
+    super.key,
+    required this.child,
+    this.padding,
+    this.radius = 16,
+    this.glass = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // 经典主题保持原实色，不进试验实现
+    if (!glass) {
+      return _LegacyGlassCard(
+        padding: padding,
+        radius: radius,
+        glass: false,
+        child: child,
+      );
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: liquidGlassPkgEnabled,
+      builder: (context, usePkg, _) {
+        if (!usePkg) {
+          return _LegacyGlassCard(
+            padding: padding,
+            radius: radius,
+            glass: true,
+            child: child,
+          );
+        }
+        return LiquidGlass(
+          radius: radius,
+          settings:
+              LiquidGlassSettings.regular.copyWith(frost: 6, veil: 0.3),
+          child: Padding(
+            padding: padding ?? EdgeInsets.zero,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 旧版玻璃卡片（beta.4 及以前）：半透明 + 背景模糊 + 高光边 + 悬浮阴影，
+/// [glass] 为 false 时退化为实色表面（经典浅白/深深灰）。
+/// beta.5 起仅作回退：试验开关关或经典主题时使用，勿删。
+class _LegacyGlassCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final double radius;
+  final bool glass;
+  const _LegacyGlassCard({
     super.key,
     required this.child,
     this.padding,

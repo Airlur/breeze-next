@@ -146,7 +146,7 @@ class MessageBubble extends StatelessWidget {
       ],
     );
 
-    return Container(
+    final Widget row = Container(
       color: selected
           ? scheme.primary.withValues(alpha: 0.12)
           : Colors.transparent,
@@ -178,6 +178,29 @@ class MessageBubble extends StatelessWidget {
           if (isSelf) ...[const SizedBox(width: 8), avatar],
         ],
       ),
+    );
+
+    // 新消息飞入（beta.5）：仅时间戳在最近 3 秒内的消息播
+    // 250ms 上移 + 淡入；旧消息与滚动回看不播，避免列表乱跳。
+    // 只做透明度/位移变换、不改变布局尺寸，列表高度不受影响。
+    final int ageMs =
+        DateTime.now().millisecondsSinceEpoch - message.timestamp;
+    if (ageMs < 0 || ageMs >= 3000) return row;
+    return TweenAnimationBuilder<double>(
+      // 以消息 id 为 key：新消息插入列表头部时拿到全新动画状态，
+      // 不会复用上一条消息已播完的动画而直接静止出现
+      key: ValueKey<String>('msg-entry-${message.id}'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 12 * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: row,
     );
   }
 

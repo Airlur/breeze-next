@@ -14,6 +14,11 @@ class AppSettings extends ChangeNotifier {
   /// 主题风格：经典 / 液态玻璃，与明暗任意组合。
   AppThemeStyle themeStyle = AppThemeStyle.classic;
 
+  /// 液态玻璃试验开关（beta.5）：true 时顶栏/输入胶囊走
+  /// liquid_glass_simple 的 LiquidGlass，false 回退旧 BackdropFilter 实现。
+  /// 仅液态玻璃主题下生效，经典主题始终实色。
+  bool useLiquidGlassPkg = true;
+
   /// 旧单枚举视图（兼容 main/home 等尚未切换的代码）。
   /// 「跟随系统 + 玻璃」旧枚举无法表达，降级为 glassLight；
   /// 完整组合请用 brightnessMode + themeStyle / AppTheme.resolve。
@@ -72,6 +77,9 @@ class AppSettings extends ChangeNotifier {
       }
     }
 
+    useLiquidGlassPkg = prefs.getBool('use_liquid_glass_pkg') ?? true;
+    // 同步给 theme.dart 的 GlassCard（避免 theme 反向依赖本文件成环）
+    liquidGlassPkgEnabled.value = useLiquidGlassPkg;
     avatarCircle = prefs.getBool('avatar_circle') ?? false;
     notifyMessage = prefs.getBool('notify_message') ?? true;
     notifyFile = prefs.getBool('notify_file') ?? true;
@@ -128,6 +136,15 @@ class AppSettings extends ChangeNotifier {
     themeStyle = style;
     notifyListeners();
     await _persistTheme();
+  }
+
+  /// 液态玻璃试验开关：持久化并同步通知 GlassCard 立即切换实现。
+  Future<void> setUseLiquidGlassPkg(bool value) async {
+    useLiquidGlassPkg = value;
+    liquidGlassPkgEnabled.value = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('use_liquid_glass_pkg', value);
   }
 
   Future<void> setAvatarCircle(bool value) async {

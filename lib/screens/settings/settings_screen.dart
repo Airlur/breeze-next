@@ -194,6 +194,15 @@ class SettingsScreen extends StatelessWidget {
                   onChanged: settings.setThemeStyle,
                 ),
                 const Divider(indent: 56),
+                // beta.5 试验：关掉后顶栏/输入胶囊回退旧毛玻璃实现
+                _switchTile(
+                  context,
+                  icon: Icons.water_drop_outlined,
+                  title: '液态玻璃效果（试验）',
+                  value: settings.useLiquidGlassPkg,
+                  onChanged: settings.setUseLiquidGlassPkg,
+                ),
+                const Divider(indent: 56),
                 _tile(
                   context,
                   icon: Icons.interests_outlined,

@@ -2,7 +2,7 @@ name: breeze
 description: "Breeze 微风 - 多设备消息与文件互通（breeze-next 第一阶段）"
 
 publish_to: 'none'
-version: 0.1.0-beta.4+4
+version: 0.1.0-beta.5+5
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -25,6 +25,8 @@ dependencies:
   # UI 组件
   qr_flutter: ^4.1.0
   flutter_svg: ^2.0.10
+  # 液态玻璃试验（beta.5：仅顶栏/输入胶囊，设置里可关掉回退旧模糊实现）
+  liquid_glass_simple: ^0.2.1
 
   # 相册读取（块2 TG 式附件弹层：网格预览/多选）
   photo_manager: ^3.6.0

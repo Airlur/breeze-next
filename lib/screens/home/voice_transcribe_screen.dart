@@ -15,10 +15,10 @@ class VoiceTranscribeResult {
   const VoiceTranscribeResult(this.action, [this.text = '']);
 }
 
-/// QQ 式右滑转文字的编辑页（第三轮）：
-/// 上方原语音气泡可试听，下方文字编辑区。
-/// 转文字尚未接入（占位说明，不假装识别）：可手动输入文字后点「发送」，
-/// 或点「发送原语音」直接发语音条；返回则语音保留待发送。
+/// 微信式右滑转文字编辑页：深灰底（不随主题），左上 × 返回保留待发送，
+/// 右上垃圾桶删除；中间宽蓝气泡可编辑文字，底部发送原语音 / 发送。
+/// 转文字尚未接入（气泡内占位说明，不假装识别）：可手动输入文字后点
+/// 「发送」，或点「发送原语音」直接发语音条；气泡右下可试听原语音。
 class VoiceTranscribeScreen extends StatefulWidget {
   final String voicePath;
   final int seconds;
@@ -72,132 +72,114 @@ class _VoiceTranscribeScreenState extends State<VoiceTranscribeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
     final bool canSendText = _textController.text.trim().isNotEmpty;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('转文字'),
-        actions: [
-          PressScale(
-            child: IconButton(
-              icon: const Icon(Icons.delete_outline, color: Color(0xFFE5484D)),
-              tooltip: '删除语音',
-              onPressed: () => Navigator.pop(
-                context,
-                const VoiceTranscribeResult(VoiceTranscribeAction.delete),
-              ),
-            ),
-          ),
-        ],
-      ),
+      // 深灰底固定，不随主题（对参考图编辑页）
+      backgroundColor: const Color(0xFF3C3C3C),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: _voiceBubble(),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0A84FF).withValues(alpha: 0.10),
-                  border: Border.all(
-                      color: const Color(0xFF0A84FF).withValues(alpha: 0.30)),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.info_outline,
-                        size: 18, color: Color(0xFF0A84FF)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '转文字功能即将上线，当前为占位，暂不能自动识别这条语音。'
-                        '你可以手动输入文字后发送，或直接发送原语音；'
-                        '返回则保留语音待发送。',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.45,
-                          color:
-                              dark ? Colors.white70 : const Color(0xFF475467),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: TextField(
-                  controller: _textController,
-                  autofocus: true,
-                  maxLines: null,
-                  expands: true,
-                  textAlignVertical: TextAlignVertical.top,
-                  style: const TextStyle(fontSize: 16, height: 1.5),
-                  decoration: const InputDecoration(
-                    hintText: '输入文字…（转文字上线后将自动填入识别结果，可再编辑）',
-                    border: InputBorder.none,
-                    filled: false,
+            // 顶栏：左上 × 返回保留待发送，右上垃圾桶删除（克制）
+            Row(
+              children: [
+                PressScale(
+                  child: IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    iconSize: 28,
+                    tooltip: '返回（保留待发送）',
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ),
-              ),
+                const Spacer(),
+                PressScale(
+                  child: IconButton(
+                    icon: Icon(Icons.delete_outline,
+                        color: Colors.white.withValues(alpha: 0.7)),
+                    iconSize: 24,
+                    tooltip: '删除语音',
+                    onPressed: () => Navigator.pop(
+                      context,
+                      const VoiceTranscribeResult(
+                          VoiceTranscribeAction.delete),
+                    ),
+                  ),
+                ),
+              ],
             ),
+            const Spacer(flex: 5),
+            // 宽蓝气泡：可编辑文字 + 右下试听小波形
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: _editBubble(),
+            ),
+            const Spacer(flex: 4),
+            // 底部：发送原语音（灰胶囊）/ 发送（白胶囊黑字，无文字禁用）
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
               child: Row(
                 children: [
-                  Expanded(
-                    child: PressScale(
-                      child: OutlinedButton.icon(
-                        onPressed: () => Navigator.pop(
-                          context,
-                          const VoiceTranscribeResult(
-                              VoiceTranscribeAction.sendVoice),
+                  const Spacer(),
+                  PressScale(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.pop(
+                        context,
+                        const VoiceTranscribeResult(
+                            VoiceTranscribeAction.sendVoice),
+                      ),
+                      child: Container(
+                        height: 54,
+                        padding: const EdgeInsets.symmetric(horizontal: 26),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF6B6B6B),
+                          borderRadius: BorderRadius.circular(27),
                         ),
-                        icon: const Icon(Icons.mic_outlined, size: 19),
-                        label: const Text('发送原语音'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(50),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                        child: const Text(
+                          '发送原语音',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Expanded(
-                    child: PressScale(
-                      child: FilledButton(
-                        onPressed: canSendText
-                            ? () => Navigator.pop(
-                                  context,
-                                  VoiceTranscribeResult(
-                                    VoiceTranscribeAction.sendText,
-                                    _textController.text.trim(),
-                                  ),
-                                )
-                            : null,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0A84FF),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size.fromHeight(50),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                  PressScale(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: canSendText
+                          ? () => Navigator.pop(
+                                context,
+                                VoiceTranscribeResult(
+                                  VoiceTranscribeAction.sendText,
+                                  _textController.text.trim(),
+                                ),
+                              )
+                          : null,
+                      child: Container(
+                        height: 54,
+                        padding: const EdgeInsets.symmetric(horizontal: 44),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: canSendText
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(27),
+                        ),
+                        child: Text(
+                          '发送',
+                          style: TextStyle(
+                            color: canSendText
+                                ? Colors.black
+                                : Colors.black.withValues(alpha: 0.38),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                        child: const Text('发送', style: TextStyle(fontSize: 16)),
                       ),
                     ),
                   ),
@@ -210,63 +192,117 @@ class _VoiceTranscribeScreenState extends State<VoiceTranscribeScreen> {
     );
   }
 
-  /// 原语音气泡（QQ 蓝）：点按试听/暂停，波形 + 秒数。
-  Widget _voiceBubble() {
-    return PressScale(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _togglePlay,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: const BoxDecoration(
-            color: Color(0xFF0A9CFF),
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(18),
-              topRight: Radius.circular(18),
-              bottomLeft: Radius.circular(18),
-              bottomRight: Radius.circular(6),
-            ),
+  /// 宽蓝气泡：文字可编辑，占位说明转文字未上线、需手动输入；
+  /// 右下小波形+秒数点按试听/暂停原语音，右下带小尖角。
+  Widget _editBubble() {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 96),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A9CFF),
+            borderRadius: BorderRadius.circular(20),
           ),
-          child: Row(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(_playing ? Icons.pause : Icons.play_arrow,
-                  color: Colors.white, size: 22),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 130,
-                height: 30,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    for (final double level in widget.waveLevels)
-                      Expanded(
-                        child: Container(
-                          height: 4 + level * 24,
-                          margin: const EdgeInsets.symmetric(horizontal: 1.1),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.95),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                '${widget.seconds}"',
+              TextField(
+                controller: _textController,
+                autofocus: true,
+                maxLines: null,
+                minLines: 1,
+                cursorColor: Colors.white,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontSize: 20,
+                  height: 1.4,
+                ),
+                decoration: InputDecoration(
+                  hintText: '转文字未上线，手动输入文字…',
+                  hintStyle: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    fontSize: 17,
+                  ),
+                  border: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: PressScale(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _togglePlay,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _playing ? Icons.pause : Icons.play_arrow,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 54,
+                          height: 16,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              for (final double level in widget.waveLevels)
+                                Container(
+                                  width: 2.4,
+                                  height: 3 + level * 13,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white
+                                        .withValues(alpha: 0.9),
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${widget.seconds}"',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures()
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
         ),
-      ),
+        // 气泡下尖角（右下）
+        Positioned(
+          right: 52,
+          bottom: -6,
+          child: Transform.rotate(
+            angle: 0.7853981633974483, // 45 度
+            child: Container(
+              width: 14,
+              height: 14,
+              color: const Color(0xFF0A9CFF),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

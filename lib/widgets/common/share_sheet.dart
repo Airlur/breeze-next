@@ -4,12 +4,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../config/theme.dart';
 import '../../platform/io_shim.dart';
 import '../../services/local/order_prefs.dart';
-import 'device_avatar.dart';
 import 'file_type_icon.dart';
 import 'toast.dart';
 
@@ -278,25 +278,24 @@ Widget _preview({
 }
 
 /// 分享应用：key 同时是 logo 资源名（assets/logos/<key>.svg，
-/// Simple Icons 开源图标，抖音/钉钉/飞书为自备 SVG）与排序持久化 key。
+/// 真 App 图标式：品牌底色 + 真 logo 路径，整块呈现）与排序持久化 key。
 class _ShareApp {
   final String key;
   final String label;
-  final Color color;
-  const _ShareApp(this.key, this.label, this.color);
+  const _ShareApp(this.key, this.label);
 }
 
 const List<_ShareApp> _shareApps = [
-  _ShareApp('wechat', '微信', Color(0xFF07C160)),
-  _ShareApp('qq', 'QQ', Color(0xFF12B7F5)),
-  _ShareApp('weibo', '微博', Color(0xFFE6162D)),
-  _ShareApp('x', 'X', Color(0xFF000000)),
-  _ShareApp('douyin', '抖音', Color(0xFF161823)),
-  _ShareApp('xiaohongshu', '小红书', Color(0xFFFF2442)),
-  _ShareApp('bilibili', 'B站', Color(0xFF00A1D6)),
-  _ShareApp('dingtalk', '钉钉', Color(0xFF0089FF)),
-  _ShareApp('feishu', '飞书', Color(0xFF3370FF)),
-  _ShareApp('telegram', 'Telegram', Color(0xFF26A5E4)),
+  _ShareApp('wechat', '微信'),
+  _ShareApp('qq', 'QQ'),
+  _ShareApp('weibo', '微博'),
+  _ShareApp('x', 'X'),
+  _ShareApp('douyin', '抖音'),
+  _ShareApp('xiaohongshu', '小红书'),
+  _ShareApp('bilibili', 'B站'),
+  _ShareApp('dingtalk', '钉钉'),
+  _ShareApp('feishu', '飞书'),
+  _ShareApp('telegram', 'Telegram'),
 ];
 
 const String _shareOrderKey = 'share_app_order';
@@ -374,7 +373,9 @@ class _ShareAppRowState extends State<_ShareAppRow> {
           return ReorderableDelayedDragStartListener(
             key: ValueKey<String>(app.key),
             index: index,
-            child: _appItem(app, onTap: widget.onTapApp),
+            child: _appItem(app,
+                dark: Theme.of(context).brightness == Brightness.dark,
+                onTap: widget.onTapApp),
           );
         },
       ),
@@ -382,7 +383,8 @@ class _ShareAppRowState extends State<_ShareAppRow> {
   }
 }
 
-Widget _appItem(_ShareApp app, {required VoidCallback onTap}) {
+Widget _appItem(_ShareApp app,
+    {required bool dark, required VoidCallback onTap}) {
   return GestureDetector(
     behavior: HitTestBehavior.opaque,
     onTap: onTap,
@@ -391,15 +393,29 @@ Widget _appItem(_ShareApp app, {required VoidCallback onTap}) {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // logo 自带品牌底色整块呈现（像真 App 图标），不再套淡色底；
+          // 前景细边框让白底图标（QQ/微博/飞书）在浅色面板上也有边界。
           Container(
             width: 52,
             height: 52,
-            decoration: BoxDecoration(
-              color: app.color.withValues(alpha: 0.12),
-              border: Border.all(color: app.color.withValues(alpha: 0.30)),
-              borderRadius: BorderRadius.circular(16),
+            foregroundDecoration: BoxDecoration(
+              border: Border.all(
+                  color: dark
+                      ? Colors.white.withValues(alpha: 0.14)
+                      : Colors.black.withValues(alpha: 0.08)),
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Center(child: LogoSvg(logoKey: app.key, size: 30)),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SvgPicture.asset(
+                'assets/logos/${app.key}.svg',
+                width: 52,
+                height: 52,
+                fit: BoxFit.cover,
+                placeholderBuilder: (_) =>
+                    const Icon(Icons.apps_outlined, size: 26),
+              ),
+            ),
           ),
           const SizedBox(height: 6),
           Text(app.label,

@@ -65,12 +65,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, GlobalKey> _bubbleKeys = {};
   int _recordSeconds = 0;
   Timer? _recordTimer;
-  Timer? _holdTimer;
-  Offset? _holdStartPos;
   DateTime? _recordStartedAt;
   String? _recordPath;
   StreamSubscription<Amplitude>? _ampSub;
-  List<double> _waveLevels = List<double>.filled(28, 0.12);
+  List<double> _waveLevels = List<double>.filled(17, 0.05);
 
   /// @ 设备列表浮层是否打开（输入框上方，原型 .mentionpop）
   bool _mentionPopOpen = false;
@@ -106,7 +104,6 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchController.dispose();
     _inputFocus.dispose();
     _recordTimer?.cancel();
-    _holdTimer?.cancel();
     _ampSub?.cancel();
     _recorder.dispose();
     super.dispose();
@@ -535,7 +532,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         _recordSeconds = 0;
         _recordStartedAt = DateTime.now();
-        _waveLevels = List<double>.filled(28, 0.12);
+        _waveLevels = List<double>.filled(17, 0.05);
       });
       _recordTimer?.cancel();
       _recordTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
@@ -543,14 +540,16 @@ class _HomeScreenState extends State<HomeScreen> {
         final int sec = DateTime.now().difference(_recordStartedAt!).inSeconds;
         if (sec != _recordSeconds) setState(() => _recordSeconds = sec);
       });
-      // 真实振幅驱动波形（dBFS 约 -60~0，归一化到 0.08~1）
+      // 真实振幅驱动波形（dBFS 约 -60~0）：先归一化再平方，
+      // 静音时接近最低、说话时明显起伏，避免静音也满高
       _ampSub?.cancel();
       _ampSub = _recorder
           .onAmplitudeChanged(const Duration(milliseconds: 120))
           .listen((amp) {
         if (!mounted) return;
-        final double level =
-            ((amp.current + 60) / 55).clamp(0.08, 1.0).toDouble();
+        final double raw =
+            ((amp.current + 60) / 55).clamp(0.0, 1.0).toDouble();
+        final double level = 0.04 + 0.96 * raw * raw;
         setState(() {
           _waveLevels = [..._waveLevels.skip(1), level];
         });
@@ -631,14 +630,20 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) Toast.info(context, '录音已取消');
   }
 
-  // 按住说话（QQ 一比一浮层）：长按空输入框/长按麦克风触发，
-  // 按下即收键盘并浮出蓝气泡（波形+秒数），松手发送、
-  // 左滑取消（气泡变红）、右滑转文字（松手进编辑页）。
+  // 按住说话（微信结构浮层、蓝色气泡）：长按空输入框/长按麦克风触发，
+  // 按下即收键盘并全屏暗化，松手发语音、左滑取消（气泡变红缩小）、
+  // 右滑转文字（气泡展开宽条，松手进编辑页）。
   // 点按麦克风仍是 Muse 式录音条，不受影响。
+  /// 收键盘：先失焦再通知系统隐藏输入法，避免长按时键盘残留/选字弹窗
+  void _dismissKeyboard() {
+    _inputFocus.unfocus();
+    SystemChannels.textInput.invokeMethod('TextInput.hide');
+  }
+
   void _holdStart() {
     if (_recording || _recordPending) return;
     HapticFeedback.mediumImpact();
-    _inputFocus.unfocus(); // 收键盘
+    _dismissKeyboard(); // 长按开始先收键盘，再进按住说话
     setState(() {
       _holdActive = true;
       _holdCancelArmed = false;
@@ -1259,228 +1264,294 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_devicePopOpen) _devicePop(controller, settings),
             if (_menuOpen) _mainMenu(controller),
             if (_mentionPopOpen && !_multiMode) _mentionPop(controller),
-            if (_holdActive) ...[
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.18),
-                  ),
-                ),
-              ),
-              _holdVoiceOverlay(),
-            ],
+            if (_holdActive) _holdVoiceOverlay(),
           ],
         ),
       ),
     );
   }
 
-  /// QQ 一比一按住说话浮层：蓝气泡（波形 + 秒数 + 下尖角）随手指横移，
-  /// 左下取消圆钮、右下转文字圆钮，滑入对应区时圆钮放大变色、
-  /// 左滑气泡整体变红；下方提示随状态变文案/颜色。
+  /// 微信结构按住说话浮层（气泡蓝色，不用微信绿）：
+  /// 全屏暗化，中央蓝气泡（波形+秒数+下尖角）跟手指横移，
+  /// 左滑缩小变红、右滑展开宽条显示占位文字+右下小波形；
+  /// 底部左右两块弧形倾斜大区（取消 / 滑到这里 转文字），
+  /// 滑入对应区时该区变白底黑字；最底大弧。
   Widget _holdVoiceOverlay() {
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
-    final String hint =
-        _holdCancelArmed ? '松手取消发送' : (_holdTranscribeArmed ? '松手转文字' : '松开发送');
+    final Size screen = MediaQuery.sizeOf(context);
+    final double w = screen.width;
+    final String hint = _holdCancelArmed
+        ? '松手 取消'
+        : (_holdTranscribeArmed ? '松手 编辑' : '松手 发语音');
     final Color bubbleColor =
         _holdCancelArmed ? const Color(0xFFE5484D) : const Color(0xFF0A9CFF);
-    return Positioned(
-      left: 16,
-      right: 16,
-      bottom: MediaQuery.viewPaddingOf(context).bottom + 104,
+    // 气泡尺寸随滑动连续变化：中性约屏宽 46% 高 90，
+    // 左滑缩小到约 26%，右滑展开到约 92% 宽条
+    final double leftF = (-_holdDx / 90).clamp(0.0, 1.0).toDouble();
+    final double rightF = (_holdDx / 90).clamp(0.0, 1.0).toDouble();
+    final double bubbleW = _holdDx < 0
+        ? w * (0.46 - 0.20 * leftF)
+        : w * (0.46 + 0.46 * rightF);
+    final double bubbleH = 90 + 14 * rightF;
+    // 气泡跟手指横移（阻尼 0.75，范围明显大于旧版 ±56）；
+    // 右滑展开后逐渐回正居中，避免宽条溢出屏幕
+    final double shift = _holdDx < 0
+        ? (_holdDx * 0.75).clamp(-w * 0.34, 0).toDouble()
+        : (_holdDx * 0.55 * (1 - 0.75 * rightF)).clamp(0, w * 0.20).toDouble();
+    return Positioned.fill(
       child: IgnorePointer(
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: 0.82, end: 1),
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutBack,
-          builder: (context, scale, child) => Opacity(
-            opacity: scale.clamp(0.0, 1.0).toDouble(),
-            child: Transform.scale(scale: scale, child: child),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 蓝气泡：随手指横移（阻尼 0.55，限幅 ±56）
-              Transform.translate(
-                offset: Offset((_holdDx * 0.55).clamp(-56, 56).toDouble(), 0),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // 全屏暗化
+            Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: 0.45),
+              ),
+            ),
+            // 最底大弧
+            Positioned(
+              left: -w * 0.30,
+              right: -w * 0.30,
+              bottom: -150,
+              height: 225,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.30),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.elliptical(w * 0.80, 115),
+                  ),
+                ),
+              ),
+            ),
+            // 底部左大区：取消（弧形倾斜大块）
+            _holdBottomZone(
+              left: -w * 0.14,
+              width: w * 0.62,
+              angle: -0.11,
+              label: '取消',
+              armed: _holdCancelArmed,
+              align: Alignment.centerRight,
+              labelPadding: const EdgeInsets.only(right: 48),
+            ),
+            // 底部右大区：滑到这里 转文字
+            _holdBottomZone(
+              right: -w * 0.14,
+              width: w * 0.62,
+              angle: 0.11,
+              label: '滑到这里 转文字',
+              armed: _holdTranscribeArmed,
+              align: Alignment.centerLeft,
+              labelPadding: const EdgeInsets.only(left: 30),
+            ),
+            // 气泡 + 提示（随手指横移）
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: screen.height * 0.30,
+              child: Transform.translate(
+                offset: Offset(shift, 0),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      curve: Curves.easeOut,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 14),
-                      decoration: BoxDecoration(
-                        color: bubbleColor,
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: bubbleColor.withValues(alpha: 0.35),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
+                    // 气泡本体 + 下尖角
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          curve: Curves.easeOut,
+                          width: bubbleW,
+                          height: bubbleH,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: bubbleColor,
+                            borderRadius: BorderRadius.circular(20),
                           ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            height: 34,
-                            width: 150,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                for (final double level in _waveLevels)
-                                  Expanded(
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 110),
-                                      height: 4 + level * 28,
-                                      margin: const EdgeInsets.symmetric(
-                                          horizontal: 1.1),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.95),
-                                        borderRadius: BorderRadius.circular(2),
+                          child: _holdTranscribeArmed
+                              ? _holdTranscribeBubbleContent()
+                              : Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    _waveBars(
+                                      width: bubbleW * 0.52,
+                                      maxHeight: 34,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      '$_recordSeconds"',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ],
                                       ),
                                     ),
-                                  ),
-                              ],
+                                  ],
+                                ),
+                        ),
+                        // 下尖角：中性/取消居中，展开宽条时移到右下
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 140),
+                          curve: Curves.easeOut,
+                          left: _holdTranscribeArmed
+                              ? bubbleW * 0.78
+                              : bubbleW / 2 - 7,
+                          bottom: -6,
+                          child: Transform.rotate(
+                            angle: math.pi / 4,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              width: 14,
+                              height: 14,
+                              decoration: BoxDecoration(color: bubbleColor),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '$_recordSeconds"',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    // 气泡下尖角
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: 14,
-                      height: 14,
-                      transform: Matrix4.translationValues(0, -8, 0)
-                        ..rotateZ(math.pi / 4),
-                      decoration: BoxDecoration(color: bubbleColor),
+                    const SizedBox(height: 22),
+                    // 提示文案：展开时靠右，其余居中跟随气泡
+                    SizedBox(
+                      width: bubbleW,
+                      child: Text(
+                        hint,
+                        textAlign: _holdTranscribeArmed
+                            ? TextAlign.right
+                            : TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              // 左取消 / 中提示 / 右转文字
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _holdActionButton(
-                    icon: Icons.delete_outline,
-                    label: '取消',
-                    armed: _holdCancelArmed,
-                    armedColor: const Color(0xFFE5484D),
-                    dark: dark,
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 14),
-                      child: Text(
-                        hint,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: _holdCancelArmed
-                              ? const Color(0xFFE5484D)
-                              : (dark ? Colors.white : const Color(0xFF101828)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  _holdActionButton(
-                    icon: Icons.text_fields_outlined,
-                    label: '转文字',
-                    armed: _holdTranscribeArmed,
-                    armedColor: const Color(0xFF0A9CFF),
-                    dark: dark,
-                  ),
-                ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 右滑展开宽条内容：占位说明（不假装识别结果）+ 右下小波形与秒数。
+  Widget _holdTranscribeBubbleContent() {
+    return Stack(
+      children: [
+        const Align(
+          alignment: Alignment.topLeft,
+          child: Text(
+            '松手后编辑文字',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 19,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _waveBars(
+                width: 54,
+                maxHeight: 16,
+                color: Colors.white.withValues(alpha: 0.9),
+                barWidth: 2.4,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(width: 8),
               Text(
-                '左滑取消 · 右滑转文字',
+                '$_recordSeconds"',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: dark ? Colors.white60 : const Color(0xFF667085),
+                  color: Colors.white.withValues(alpha: 0.85),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 底部弧形倾斜大区：未滑入灰半透明白字，滑入（armed）白底黑字。
+  Widget _holdBottomZone({
+    double? left,
+    double? right,
+    required double width,
+    required double angle,
+    required String label,
+    required bool armed,
+    required Alignment align,
+    required EdgeInsets labelPadding,
+  }) {
+    return Positioned(
+      left: left,
+      right: right,
+      bottom: 72,
+      width: width,
+      height: 112,
+      child: Transform.rotate(
+        angle: angle,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          alignment: align,
+          padding: labelPadding,
+          decoration: BoxDecoration(
+            color: armed
+                ? Colors.white
+                : Colors.white.withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(56),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w500,
+              color: armed ? Colors.black : Colors.white,
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// 浮层两侧圆钮：滑入对应区时放大并变色（取消红 / 转文字蓝）。
-  Widget _holdActionButton({
-    required IconData icon,
-    required String label,
-    required bool armed,
-    required Color armedColor,
-    required bool dark,
+  /// 真波形条：约 17 条，高度由振幅电平驱动（静音接近最低）。
+  Widget _waveBars({
+    required double width,
+    required double maxHeight,
+    required Color color,
+    double barWidth = 3,
   }) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AnimatedScale(
-          scale: armed ? 1.28 : 1.0,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutBack,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: armed
-                  ? armedColor
-                  : (dark
-                      ? const Color(0xFF2C2C2E)
-                      : Colors.white.withValues(alpha: 0.92)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.14),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+    return SizedBox(
+      width: width,
+      height: maxHeight,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          for (final double level in _waveLevels)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 110),
+              width: barWidth,
+              height: 3 + level * (maxHeight - 3),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-            child: Icon(
-              icon,
-              size: 24,
-              color: armed
-                  ? Colors.white
-                  : (dark ? Colors.white70 : const Color(0xFF475467)),
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: armed ? FontWeight.w700 : FontWeight.w500,
-            color: armed
-                ? armedColor
-                : (dark ? Colors.white70 : const Color(0xFF475467)),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2238,11 +2309,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? '语音待发送，点发送按钮发出，垃圾桶删除'
                     : _recording
                         ? (_holdRecording
-                            ? (_holdCancelArmed
-                                ? '松手取消发送'
-                                : (_holdTranscribeArmed
-                                    ? '松手转文字'
-                                    : '松开发送，左滑取消，右滑转文字'))
+                            ? '' // 按住说话提示全在浮层里，输入区上方不重复
                             : '录音中，停止后待发送，或直接发送')
                         : (_mentionDevice != null
                             ? '发送到：${_mentionDevice!.deviceName}（@ 定向）'
@@ -2295,69 +2362,61 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         Expanded(
-                          // 长按空输入框 = 按住说话发语音条（有字时不劫持选字）
-                          child: Listener(
-                            onPointerDown: (event) {
-                              if (_inputController.text.isNotEmpty ||
-                                  _recording) {
-                                return;
-                              }
-                              _holdStartPos = event.position;
-                              _holdTimer?.cancel();
-                              _holdTimer =
-                                  Timer(const Duration(milliseconds: 450), () {
-                                if (_inputController.text.isEmpty) {
-                                  _holdStart();
-                                }
-                              });
-                            },
-                            onPointerMove: (event) {
-                              if (_holdStartPos == null) return;
-                              final Offset delta =
-                                  event.position - _holdStartPos!;
-                              if (!_holdActive && delta.distance > 12) {
-                                // 还没触发就拖走：取消长按，不劫持滑动/选字
-                                _holdTimer?.cancel();
-                                return;
-                              }
-                              _holdMove(delta.dx);
-                            },
-                            onPointerUp: (_) {
-                              _holdTimer?.cancel();
-                              _holdStartPos = null;
-                              _holdEnd();
-                            },
-                            onPointerCancel: (_) {
-                              _holdTimer?.cancel();
-                              _holdStartPos = null;
-                              _holdEnd();
-                            },
-                            child: TextField(
-                              controller: _inputController,
-                              contextMenuBuilder: _chineseContextMenu,
-                              focusNode: _inputFocus,
-                              minLines: 1,
-                              maxLines: 4,
-                              style: TextStyle(
-                                fontSize: 15,
-                                height: 1.35,
-                                color: dark
-                                    ? Colors.white
-                                    : const Color(0xFF101828),
-                              ),
-                              decoration: InputDecoration(
-                                hintText: '输入消息…',
-                                hintStyle: TextStyle(
+                          // 空输入框时 TextField 不接指针（IgnorePointer），
+                          // 由外层手势接管：点按才获焦弹键盘打字，
+                          // 长按先收键盘再按住说话，不弹键盘、不出选字弹窗；
+                          // 有字后恢复正常 TextField，选字/编辑不受影响
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _inputController.text.isEmpty
+                                ? () => _inputFocus.requestFocus()
+                                : null,
+                            onLongPressStart: _inputController.text.isEmpty
+                                ? (_) {
+                                    _dismissKeyboard();
+                                    _holdStart();
+                                  }
+                                : null,
+                            onLongPressMoveUpdate:
+                                _inputController.text.isEmpty
+                                    ? (details) => _holdMove(
+                                        details.offsetFromOrigin.dx)
+                                    : null,
+                            onLongPressEnd: _inputController.text.isEmpty
+                                ? (_) => _holdEnd()
+                                : null,
+                            onLongPressCancel: _inputController.text.isEmpty
+                                ? _holdEnd
+                                : null,
+                            child: IgnorePointer(
+                              ignoring: _inputController.text.isEmpty,
+                              child: TextField(
+                                controller: _inputController,
+                                contextMenuBuilder: _chineseContextMenu,
+                                focusNode: _inputFocus,
+                                minLines: 1,
+                                maxLines: 4,
+                                style: TextStyle(
                                   fontSize: 15,
+                                  height: 1.35,
                                   color: dark
-                                      ? Colors.white60
-                                      : const Color(0xFF5B6472),
+                                      ? Colors.white
+                                      : const Color(0xFF101828),
                                 ),
-                                isDense: true,
-                                filled: false,
-                                border: InputBorder.none,
-                                contentPadding:
-                                    const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                                decoration: InputDecoration(
+                                  hintText: '输入消息…',
+                                  hintStyle: TextStyle(
+                                    fontSize: 15,
+                                    color: dark
+                                        ? Colors.white60
+                                        : const Color(0xFF5B6472),
+                                  ),
+                                  isDense: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  contentPadding:
+                                      const EdgeInsets.fromLTRB(4, 10, 4, 10),
+                                ),
                               ),
                             ),
                           ),
@@ -2376,12 +2435,15 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                           ),
-                        // 麦克风：点按 Muse 式录音，长按 QQ 式按住说话
+                        // 麦克风：点按 Muse 式录音，长按微信式按住说话
                         PressScale(
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: _toggleRecord,
-                            onLongPressStart: (_) => _holdStart(),
+                            onLongPressStart: (_) {
+                              _dismissKeyboard();
+                              _holdStart();
+                            },
                             onLongPressMoveUpdate: (details) =>
                                 _holdMove(details.offsetFromOrigin.dx),
                             onLongPressEnd: (_) => _holdEnd(),
