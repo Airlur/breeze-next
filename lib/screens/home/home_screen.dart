@@ -552,7 +552,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!hold) {
           _holdCancelArmed = false;
           _holdTranscribeArmed = false;
-          _holdDx = 0;
+          _holdFinger = null;
+          _holdOrigin = null;
         }
         _recordSeconds = 0;
         _recordStartedAt = DateTime.now();
@@ -604,7 +605,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _holdRecording = false;
         _holdCancelArmed = false;
         _holdTranscribeArmed = false;
-        _holdDx = 0;
+        _holdFinger = null;
+        _holdOrigin = null;
       });
     }
   }
