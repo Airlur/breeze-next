@@ -15,8 +15,8 @@ class VoiceTranscribeResult {
   const VoiceTranscribeResult(this.action, [this.text = '']);
 }
 
-/// 微信式右滑转文字编辑页：深灰底（不随主题），左上 × 返回保留待发送，
-/// 右上垃圾桶删除；中间宽蓝气泡可编辑文字，底部发送原语音 / 发送。
+/// 微信式右滑转文字编辑页：深灰底（不随主题），× 在气泡上方返回保留
+/// 待发送（无垃圾桶）；中间宽蓝气泡可编辑文字，底部发送原语音 / 发送。
 /// 转文字尚未接入（气泡内占位说明，不假装识别）：可手动输入文字后点
 /// 「发送」，或点「发送原语音」直接发语音条；气泡右下可试听原语音。
 class VoiceTranscribeScreen extends StatefulWidget {
@@ -80,34 +80,19 @@ class _VoiceTranscribeScreenState extends State<VoiceTranscribeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 顶栏：左上 × 返回保留待发送，右上垃圾桶删除（克制）
-            Row(
-              children: [
-                PressScale(
-                  child: IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    iconSize: 28,
-                    tooltip: '返回（保留待发送）',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ),
-                const Spacer(),
-                PressScale(
-                  child: IconButton(
-                    icon: Icon(Icons.delete_outline,
-                        color: Colors.white.withValues(alpha: 0.7)),
-                    iconSize: 24,
-                    tooltip: '删除语音',
-                    onPressed: () => Navigator.pop(
-                      context,
-                      const VoiceTranscribeResult(
-                          VoiceTranscribeAction.delete),
-                    ),
-                  ),
-                ),
-              ],
-            ),
             const Spacer(flex: 5),
+            // × 下移到气泡上方（微信式），返回保留待发送；无垃圾桶
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PressScale(
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  iconSize: 28,
+                  tooltip: '返回（保留待发送）',
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+            ),
             // 宽蓝气泡：可编辑文字 + 右下试听小波形
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -203,7 +188,7 @@ class _VoiceTranscribeScreenState extends State<VoiceTranscribeScreen> {
           constraints: const BoxConstraints(minHeight: 96),
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
           decoration: BoxDecoration(
-            color: const Color(0xFF0A9CFF),
+            color: const Color(0xFF1AADFF),
             borderRadius: BorderRadius.circular(20),
           ),
           child: Column(
@@ -298,7 +283,7 @@ class _VoiceTranscribeScreenState extends State<VoiceTranscribeScreen> {
             child: Container(
               width: 14,
               height: 14,
-              color: const Color(0xFF0A9CFF),
+              color: const Color(0xFF1AADFF),
             ),
           ),
         ),

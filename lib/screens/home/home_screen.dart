@@ -1332,7 +1332,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// QQ 结构按住说话浮层（v9 原型，用户已确认胶囊）：
   /// 下半白面板渐变淡入无硬边，中央蓝气泡+松手发送，
   /// 左右同圆心环带弧区（取消/转文字，黑体倾斜字贴弧带中心），
-  /// 底部浅蓝弧线同曲率，无灰层。手指进弧区触发，滑入弹跳放大高亮。
+  /// 底部浅蓝弧线同曲率，无灰层。手指进弧区触发，滑入胶囊消失、字变红/蓝。
   Widget _holdVoiceOverlay() {
     final Size screen = MediaQuery.sizeOf(context);
     final double w = screen.width;
@@ -1340,16 +1340,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final _HoldGeometry geo = _holdGeometry(screen);
     final String hint = _holdCancelArmed
         ? '松手 取消'
-        : (_holdTranscribeArmed ? '松手 转文字' : '松手 发送');
+        : (_holdTranscribeArmed ? '松手 编辑' : '松手 发送');
     final Color bubbleColor =
-        _holdCancelArmed ? const Color(0xFFE5484D) : const Color(0xFF1296DB);
+        _holdCancelArmed ? const Color(0xFFFF4D4F) : const Color(0xFF1AADFF);
     final double bubbleW = _holdCancelArmed
         ? w * 0.30
         : (_holdTranscribeArmed ? w * 0.92 : w * 0.44);
     final double bubbleH = _holdTranscribeArmed ? 108 : 76;
-    final double maxShift =
-        math.max(0, w / 2 - bubbleW / 2 - 12).toDouble();
-    final double shift = (_holdDx * 0.8).clamp(-maxShift, maxShift).toDouble();
     final List<double> redLevels = [
       for (int i = 0; i < _waveLevels.length; i += 3) _waveLevels[i],
     ];
@@ -1370,38 +1367,27 @@ class _HomeScreenState extends State<HomeScreen> {
                       Colors.white.withValues(alpha: 0.92),
                       Colors.white,
                     ],
-                    stops: const [0.30, 0.46, 0.54],
+                    stops: const [0.36, 0.52, 0.60],
                   ),
                 ),
               ),
             ),
-            // 环带弧区+底部弧线+倾斜字：滑入弹跳放大（easeOutBack）
+            // 环带弧区+底部弧线+倾斜字：滑入胶囊消失、字与气泡同色
             Positioned.fill(
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(
-                    end: _holdCancelArmed || _holdTranscribeArmed
-                        ? 1.07
-                        : 1.0),
-                duration: const Duration(milliseconds: 320),
-                curve: Curves.easeOutBack,
-                builder: (context, scale, _) => CustomPaint(
-                  painter: _HoldPanelPainter(
-                    geometry: geo,
-                    cancelArmed: _holdCancelArmed,
-                    transcribeArmed: _holdTranscribeArmed,
-                    armedScale: scale,
-                  ),
+              child: CustomPaint(
+                painter: _HoldPanelPainter(
+                  geometry: geo,
+                  cancelArmed: _holdCancelArmed,
+                  transcribeArmed: _holdTranscribeArmed,
                 ),
               ),
             ),
-            // 蓝气泡 + 提示，位于弧带上方居中，跟手横移
+            // 蓝气泡 + 提示，位置固定只变形状，位于弧带上方居中
             Positioned(
               left: 0,
               right: 0,
-              top: h * 0.455,
-              child: Transform.translate(
-                offset: Offset(shift, 0),
-                child: Column(
+              top: h * 0.52,
+              child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AnimatedContainer(
@@ -1454,7 +1440,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ],
-                ),
               ),
             ),
           ],
@@ -2089,7 +2074,7 @@ class _HomeScreenState extends State<HomeScreen> {
       key: ValueKey('msg_${message.id}'),
       direction: DismissDirection.horizontal,
       background: Container(
-        color: const Color(0xFF2F7DE1),
+        color: const Color(0xFF1AADFF),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 20),
         child: const Row(
@@ -2102,7 +2087,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       secondaryBackground: Container(
-        color: const Color(0xFFE53935),
+        color: const Color(0xFFFF4D4F),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
         child: const Row(
@@ -2589,14 +2574,14 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 /// QQ/v9 环带几何：同圆心（屏下方）、同厚度环带两段。
-/// 比例按原型量取：弧带顶约屏高 66%，带厚约屏宽 15%，
+/// 比例按 v11 原型量取：弧带顶约屏高 72%、胶囊中心约 76%，带厚约屏宽 15%，
 /// 底部弧线在带下边下方约屏宽 7% 处同曲率平行。
 class _HoldGeometry {
   _HoldGeometry(Size screen)
       : width = screen.width,
         height = screen.height,
         center = Offset(screen.width / 2, screen.height + screen.width * 1.72),
-        outerRadius = screen.height + screen.width * 1.72 - screen.height * 0.655 {
+        outerRadius = screen.height + screen.width * 1.72 - screen.height * 0.72 {
     innerRadius = outerRadius - screen.width * 0.148;
     lineRadius = innerRadius - screen.width * 0.072;
   }
@@ -2662,44 +2647,40 @@ class _HoldGeometry {
   }
 }
 
-/// 按住说话面板绘制：左右环带弧区（浅灰，滑入高亮）+ 底部浅蓝弧线
-/// + 黑体倾斜标签。armed 区按 armedScale 以内端为原点弹跳放大。
+/// 按住说话面板绘制：左右环带弧区（浅灰，滑入胶囊消失、字变红/蓝）
+/// + 底部浅蓝弧线 + 黑体倾斜标签（不加粗）。
 class _HoldPanelPainter extends CustomPainter {
   const _HoldPanelPainter({
     required this.geometry,
     required this.cancelArmed,
     required this.transcribeArmed,
-    required this.armedScale,
   });
 
   final _HoldGeometry geometry;
   final bool cancelArmed;
   final bool transcribeArmed;
-  final double armedScale;
 
   void _drawZone(Canvas canvas, {required bool isLeft, required bool armed}) {
-    final Path path = geometry.zonePath(isLeft: isLeft);
-    canvas.save();
-    if (armed && armedScale != 1.0) {
-      final Offset pivot = geometry.innerCenter(isLeft: isLeft);
-      canvas.translate(pivot.dx, pivot.dy);
-      canvas.scale(armedScale);
-      canvas.translate(-pivot.dx, -pivot.dy);
+    // 滑入时胶囊底色消失（融入白背景），只剩变色文字（QQ 做法）
+    if (!armed) {
+      canvas.drawPath(
+        geometry.zonePath(isLeft: isLeft),
+        Paint()..color = const Color(0xFFF2F2F2),
+      );
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = armed ? const Color(0xFFD9EEFB) : const Color(0xFFF2F2F2),
-    );
     // 标签：黑体、倾斜贴弧带中心
     final pose = geometry.labelPose(isLeft: isLeft);
     final TextPainter tp = TextPainter(
       text: TextSpan(
         text: isLeft ? '取消' : '转文字',
-        style: const TextStyle(
-          color: Color(0xFF111111),
+        style: TextStyle(
+          color: armed
+              ? (isLeft
+                  ? const Color(0xFFFF4D4F)
+                  : const Color(0xFF1AADFF))
+              : const Color(0xFF111111),
           fontSize: 21,
-          fontWeight: FontWeight.w500,
+          fontWeight: FontWeight.w400,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -2708,7 +2689,6 @@ class _HoldPanelPainter extends CustomPainter {
     canvas.translate(pose.pos.dx, pose.pos.dy);
     canvas.rotate(pose.angle);
     tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-    canvas.restore();
     canvas.restore();
   }
 
@@ -2728,6 +2708,5 @@ class _HoldPanelPainter extends CustomPainter {
   @override
   bool shouldRepaint(_HoldPanelPainter oldDelegate) =>
       oldDelegate.cancelArmed != cancelArmed ||
-      oldDelegate.transcribeArmed != transcribeArmed ||
-      oldDelegate.armedScale != armedScale;
+      oldDelegate.transcribeArmed != transcribeArmed;
 }
