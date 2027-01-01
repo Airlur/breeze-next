@@ -683,37 +683,21 @@ class _HomeScreenState extends State<HomeScreen> {
     _startRecord(hold: true);
   }
 
-  /// 底部弧区几何（浮层绘制与手指命中共用同一套，保证所见即所触发）：
-  /// 面板贴底高约屏高 24.5%，左右弧区为倾斜大块、内端半圆，
-  /// 大半伸出屏外；最底为深灰半弧。
-  ({double panelH, Rect leftZone, Rect rightZone})
-      _holdGeometry(Size screen) {
-    final double w = screen.width;
-    final double panelH = (screen.height * 0.245).clamp(185.0, 250.0);
-    final double zoneH = (panelH * 0.52).clamp(92.0, 118.0);
-    final double zoneTop = screen.height - panelH + panelH * 0.10;
-    final double zoneW = w * 0.64;
-    return (
-      panelH: panelH,
-      leftZone: Rect.fromLTWH(-w * 0.16, zoneTop, zoneW, zoneH),
-      rightZone: Rect.fromLTWH(w * 0.52, zoneTop, zoneW, zoneH),
-    );
-  }
+  /// QQ/v9 原型几何：同圆心环带。圆心在屏下方，左右弧区为同一圆环
+  /// 两段，厚度一致、内端圆头、外端伸出屏幕；底部浅蓝弧线与弧带
+  /// 下边同圆心同曲率。绘制与手指命中共用 _holdZonePath。
+  _HoldGeometry _holdGeometry(Size screen) => _HoldGeometry(screen);
 
-  /// 弧区在全局坐标下的真实形状路径（与 ClipPath 绘制的局部路径一致，
-  /// 再按区中心旋转、平移到全局）；armed 时按放大后的形状判定，
-  /// 手指贴边时不反复进出闪烁。
-  Path _holdZoneGlobalPath(Rect rect, {required bool isLeft, bool armed = false}) {
-    final Path local = _HoldZoneClipper(isLeft: isLeft)
-        .getClip(rect.size);
-    final double angle = isLeft ? -0.10 : 0.10;
-    final Offset center = rect.center;
+  Path _holdZonePath(_HoldGeometry geo,
+      {required bool isLeft, bool armed = false}) {
+    final Path path = geo.zonePath(isLeft: isLeft);
+    if (!armed) return path;
+    final Offset pivot = geo.innerCenter(isLeft: isLeft);
     final Matrix4 m = Matrix4.identity()
-      ..translateByDouble(center.dx, center.dy, 0, 1)
-      ..rotateZ(angle)
-      ..scaleByDouble(armed ? 1.07 : 1.0, armed ? 1.07 : 1.0, 1, 1)
-      ..translateByDouble(-rect.width / 2, -rect.height / 2, 0, 1);
-    return local.transform(m.storage);
+      ..translateByDouble(pivot.dx, pivot.dy, 0, 1)
+      ..scaleByDouble(1.07, 1.07, 1, 1)
+      ..translateByDouble(-pivot.dx, -pivot.dy, 0, 1);
+    return path.transform(m.storage);
   }
 
   void _holdMove(Offset globalPosition) {
@@ -721,12 +705,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final Size screen = MediaQuery.sizeOf(context);
     final geo = _holdGeometry(screen);
     // 手指全局坐标进入哪块弧区就触发哪块，不用横向位移阈值
-    final bool cancel = _holdZoneGlobalPath(geo.leftZone,
+    final bool cancel = _holdZonePath(geo,
             isLeft: true, armed: _holdCancelArmed)
         .contains(globalPosition);
     final bool transcribe = !cancel &&
-        _holdZoneGlobalPath(geo.rightZone,
-                isLeft: false, armed: _holdTranscribeArmed)
+        _holdZonePath(geo, isLeft: false, armed: _holdTranscribeArmed)
             .contains(globalPosition);
     if (cancel != _holdCancelArmed || transcribe != _holdTranscribeArmed) {
       // 进入/退出取消、转文字区时震一下，和微信一样给明确反馈
@@ -1346,32 +1329,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 微信结构按住说话浮层（气泡蓝色，不用微信绿，参考 2026-12-31 微信图）：
-  /// 全屏暗化，中央蓝气泡（波形+秒数+下尖角）跟手指横移；
-  /// 底部贴底大弧面板：左右两块真弧线大区（取消 / 滑到这里 转文字），
-  /// 手指滑入哪块哪块弹跳放大变白高亮，气泡随之变红缩小 / 展开宽条；
-  /// 面板最底为深灰半弧，与左右区灰色明确区分。
+  /// QQ 结构按住说话浮层（v9 原型，用户已确认胶囊）：
+  /// 下半白面板渐变淡入无硬边，中央蓝气泡+松手发送，
+  /// 左右同圆心环带弧区（取消/转文字，黑体倾斜字贴弧带中心），
+  /// 底部浅蓝弧线同曲率，无灰层。手指进弧区触发，滑入弹跳放大高亮。
   Widget _holdVoiceOverlay() {
     final Size screen = MediaQuery.sizeOf(context);
     final double w = screen.width;
-    final geo = _holdGeometry(screen);
+    final double h = screen.height;
+    final _HoldGeometry geo = _holdGeometry(screen);
     final String hint = _holdCancelArmed
         ? '松手 取消'
-        : (_holdTranscribeArmed ? '松手 编辑' : '松手 发语音');
+        : (_holdTranscribeArmed ? '松手 转文字' : '松手 发送');
     final Color bubbleColor =
-        _holdCancelArmed ? const Color(0xFFE5484D) : const Color(0xFF0A9CFF);
-    // 气泡尺寸按状态：中性约屏宽 54%，滑入取消区缩小到约 30% 变红，
-    // 滑入转文字区展开到约 92% 宽条（AnimatedContainer 平滑过渡）
+        _holdCancelArmed ? const Color(0xFFE5484D) : const Color(0xFF1296DB);
     final double bubbleW = _holdCancelArmed
         ? w * 0.30
-        : (_holdTranscribeArmed ? w * 0.92 : w * 0.54);
-    final double bubbleH = _holdTranscribeArmed ? 108 : 96;
-    // 蓝气泡跟手横移（阻尼 0.8），并钳制在屏内不溢出；
-    // 展开宽条时自然回正居中
+        : (_holdTranscribeArmed ? w * 0.92 : w * 0.44);
+    final double bubbleH = _holdTranscribeArmed ? 108 : 76;
     final double maxShift =
         math.max(0, w / 2 - bubbleW / 2 - 12).toDouble();
     final double shift = (_holdDx * 0.8).clamp(-maxShift, maxShift).toDouble();
-    // 红气泡波形减条：17 条抽稀到 6 条，小气泡里不挤
     final List<double> redLevels = [
       for (int i = 0; i < _waveLevels.length; i += 3) _waveLevels[i],
     ];
@@ -1380,125 +1358,99 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            // 全屏暗化
+            // 白面板：上部渐变淡入，下半纯白，无硬边长方形
             Positioned.fill(
-              child: ColoredBox(
-                color: Colors.black.withValues(alpha: 0.45),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.white.withValues(alpha: 0),
+                      Colors.white.withValues(alpha: 0.92),
+                      Colors.white,
+                    ],
+                    stops: const [0.30, 0.46, 0.54],
+                  ),
+                ),
               ),
             ),
-            // 底部贴底大弧面板：面板底色 + 最底深灰半弧（CustomPaint 真弧线）
+            // 环带弧区+底部弧线+倾斜字：滑入弹跳放大（easeOutBack）
+            Positioned.fill(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                    end: _holdCancelArmed || _holdTranscribeArmed
+                        ? 1.07
+                        : 1.0),
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutBack,
+                builder: (context, scale, _) => CustomPaint(
+                  painter: _HoldPanelPainter(
+                    geometry: geo,
+                    cancelArmed: _holdCancelArmed,
+                    transcribeArmed: _holdTranscribeArmed,
+                    armedScale: scale,
+                  ),
+                ),
+              ),
+            ),
+            // 蓝气泡 + 提示，位于弧带上方居中，跟手横移
             Positioned(
               left: 0,
               right: 0,
-              bottom: 0,
-              height: geo.panelH,
-              child: CustomPaint(
-                painter: _HoldPanelPainter(),
-                size: Size(w, geo.panelH),
-              ),
-            ),
-            // 底部左弧区：取消（真弧线大区，滑入弹跳放大变白）
-            _holdBottomZone(
-              rect: geo.leftZone,
-              isLeft: true,
-              label: '取消',
-              armed: _holdCancelArmed,
-            ),
-            // 底部右弧区：滑到这里 转文字
-            _holdBottomZone(
-              rect: geo.rightZone,
-              isLeft: false,
-              label: '滑到这里 转文字',
-              armed: _holdTranscribeArmed,
-            ),
-            // 气泡 + 提示（跟手指横移，位于弧面板上方）
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: geo.panelH + 26,
+              top: h * 0.455,
               child: Transform.translate(
                 offset: Offset(shift, 0),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // 气泡本体 + 下尖角
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutBack,
-                          width: bubbleW,
-                          height: bubbleH,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 14),
-                          decoration: BoxDecoration(
-                            color: bubbleColor,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: _holdTranscribeArmed
-                              ? _holdTranscribeBubbleContent()
-                              : Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    _waveBars(
-                                      width: bubbleW * 0.52,
-                                      maxHeight: 34,
-                                      color: Colors.white,
-                                      levels: _holdCancelArmed
-                                          ? redLevels
-                                          : _waveLevels,
-                                      barWidth: _holdCancelArmed ? 3.4 : 3,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      '$_recordSeconds"',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures()
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                        // 下尖角：中性/取消居中，展开宽条时移到右下
-                        AnimatedPositioned(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOut,
-                          left: _holdTranscribeArmed
-                              ? bubbleW * 0.78
-                              : bubbleW / 2 - 7,
-                          bottom: -6,
-                          child: Transform.rotate(
-                            angle: math.pi / 4,
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
-                              width: 14,
-                              height: 14,
-                              decoration: BoxDecoration(color: bubbleColor),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 22),
-                    // 提示文案：展开时靠右，其余居中跟随气泡
-                    SizedBox(
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutBack,
                       width: bubbleW,
-                      child: Text(
-                        hint,
-                        textAlign: _holdTranscribeArmed
-                            ? TextAlign.right
-                            : TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      height: bubbleH,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: bubbleColor,
+                        borderRadius: BorderRadius.circular(bubbleH / 2),
+                      ),
+                      child: _holdTranscribeArmed
+                          ? _holdTranscribeBubbleContent()
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _waveBars(
+                                  width: bubbleW * 0.52,
+                                  maxHeight: 30,
+                                  color: Colors.white,
+                                  levels: _holdCancelArmed
+                                      ? redLevels
+                                      : _waveLevels,
+                                  barWidth: _holdCancelArmed ? 3.4 : 3,
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  '$_recordSeconds"',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      hint,
+                      style: const TextStyle(
+                        color: Color(0xFF111111),
+                        fontSize: 20,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
@@ -1552,55 +1504,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  /// 底部弧形大区：ClipPath 真弧线形状（上下边为弧、内端半圆），
-  /// 未滑入中灰底白字，手指滑入（armed）弹跳放大 + 白底黑字高亮。
-  /// 位置/尺寸/倾角与 _holdGeometry、命中判定共用同一几何。
-  Widget _holdBottomZone({
-    required Rect rect,
-    required bool isLeft,
-    required String label,
-    required bool armed,
-  }) {
-    return Positioned(
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      child: Transform.rotate(
-        angle: isLeft ? -0.10 : 0.10,
-        child: AnimatedScale(
-          // 滑入时以靠内一端为原点弹跳放大（spring 感的 easeOutBack 过冲）
-          scale: armed ? 1.07 : 1.0,
-          alignment: isLeft ? Alignment.centerRight : Alignment.centerLeft,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutBack,
-          child: ClipPath(
-            clipper: _HoldZoneClipper(isLeft: isLeft),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              alignment:
-                  isLeft ? Alignment.centerRight : Alignment.centerLeft,
-              padding: isLeft
-                  ? const EdgeInsets.only(right: 80)
-                  : const EdgeInsets.only(left: 36),
-              // 未滑入中灰，与面板底/最底深灰半弧拉开层次；滑入变白
-              color: armed ? Colors.white : const Color(0xFF5C5C5C),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w500,
-                  color: armed ? Colors.black : Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -2498,8 +2401,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       isDense: true,
                                       filled: false,
                                       border: InputBorder.none,
-                                      contentPadding: EdgeInsets.fromLTRB(
-                                          4, 10, showExpand ? 30 : 4, 10),
+                                      contentPadding: const EdgeInsets.fromLTRB(4, 10, 6, 10),
                                     ),
                                   ),
                                 ),
@@ -2545,11 +2447,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-                        // 多行展开箭头：浮在输入框右上角，不占行宽
+                        // 多行展开箭头：输入框右上角、发送按钮正上方，
+                        // 与发送钮同列对齐，文字右侧只留小间隔
                         if (showExpand)
                           Positioned(
-                            top: -4,
-                            right: 78,
+                            top: -2,
+                            right: 5,
                             child: PressScale(
                               child: SizedBox(
                                 width: 30,
@@ -2685,87 +2588,146 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// 按住说话底部弧区形状：上下边为真弧线（二次贝塞尔），
-/// 靠屏幕中央一端为半圆，另一端伸出屏外（左区内端在右、右区内端在左）。
-/// 绘制与手指命中判定共用此路径，保证所见即所触发。
-class _HoldZoneClipper extends CustomClipper<Path> {
-  const _HoldZoneClipper({required this.isLeft});
+/// QQ/v9 环带几何：同圆心（屏下方）、同厚度环带两段。
+/// 比例按原型量取：弧带顶约屏高 66%，带厚约屏宽 15%，
+/// 底部弧线在带下边下方约屏宽 7% 处同曲率平行。
+class _HoldGeometry {
+  _HoldGeometry(Size screen)
+      : width = screen.width,
+        height = screen.height,
+        center = Offset(screen.width / 2, screen.height + screen.width * 1.72),
+        outerRadius = screen.height + screen.width * 1.72 - screen.height * 0.655 {
+    innerRadius = outerRadius - screen.width * 0.148;
+    lineRadius = innerRadius - screen.width * 0.072;
+  }
 
-  final bool isLeft;
+  final double width;
+  final double height;
+  final Offset center;
+  final double outerRadius;
+  late final double innerRadius;
+  late final double lineRadius;
 
-  @override
-  Path getClip(Size size) {
-    final double w = size.width;
-    final double h = size.height;
+  // 角度以圆心为准，-90° 为正上方；内端偏离中线约 8°，外端伸出屏外
+  double _innerAngle(bool isLeft) =>
+      (-90 + (isLeft ? -3.4 : 3.4)) * math.pi / 180;
+  double _outerAngle(bool isLeft) =>
+      (-90 + (isLeft ? -17 : 17)) * math.pi / 180;
+
+  Offset _point(double radius, double angle) => Offset(
+        center.dx + radius * math.cos(angle),
+        center.dy + radius * math.sin(angle),
+      );
+
+  Offset innerCenter({required bool isLeft}) =>
+      _point((outerRadius + innerRadius) / 2, _innerAngle(isLeft));
+
+  /// 环带一段：外弧→内端圆头（半圆）→内弧→屏外闭合。
+  Path zonePath({required bool isLeft}) {
+    final double aIn = _innerAngle(isLeft);
+    final double aOut = _outerAngle(isLeft);
+    final Rect outerRect =
+        Rect.fromCircle(center: center, radius: outerRadius);
+    final Rect innerRect =
+        Rect.fromCircle(center: center, radius: innerRadius);
     final Path path = Path();
-    if (isLeft) {
-      // 上弧边：自屏外左端弧向内端顶部
-      path.moveTo(0, h * 0.30);
-      path.quadraticBezierTo(w * 0.45, -h * 0.05, w - h / 2, 0);
-      // 内端半圆
-      path.arcToPoint(Offset(w - h / 2, h),
-          radius: Radius.circular(h / 2), clockwise: true);
-      // 下弧边回屏外
-      path.quadraticBezierTo(w * 0.45, h * 1.05, 0, h * 0.70);
-    } else {
-      path.moveTo(w, h * 0.30);
-      path.quadraticBezierTo(w * 0.55, -h * 0.05, h / 2, 0);
-      path.arcToPoint(Offset(h / 2, h),
-          radius: Radius.circular(h / 2), clockwise: false);
-      path.quadraticBezierTo(w * 0.55, h * 1.05, w, h * 0.70);
-    }
+    path.moveTo(_point(outerRadius, aOut).dx, _point(outerRadius, aOut).dy);
+    path.arcTo(outerRect, aOut, aIn - aOut, false);
+    // 内端圆头：以环带中线点为圆心、半带厚为半径的半圆
+    final Offset capCenter = innerCenter(isLeft: isLeft);
+    final Rect capRect = Rect.fromCircle(
+        center: capCenter, radius: (outerRadius - innerRadius) / 2);
+    final double capStart = aIn;
+    path.arcTo(capRect, capStart, isLeft ? math.pi : -math.pi, false);
+    path.arcTo(innerRect, aIn, aOut - aIn, false);
     path.close();
     return path;
   }
 
-  @override
-  bool shouldReclip(_HoldZoneClipper oldClipper) =>
-      oldClipper.isLeft != isLeft;
+  /// 底部浅蓝弧线路径（同圆心，整段跨屏）
+  Path linePath() {
+    final Rect rect = Rect.fromCircle(center: center, radius: lineRadius);
+    final double a0 = (-90 - 18) * math.pi / 180;
+    final double a1 = (-90 + 18) * math.pi / 180;
+    return Path()..arcTo(rect, a0, a1 - a0, true);
+  }
+
+  /// 标签位置与倾角：贴环带中心，倾角为该点切线方向
+  ({Offset pos, double angle}) labelPose({required bool isLeft}) {
+    final double a = (-90 + (isLeft ? -8.2 : 8.2)) * math.pi / 180;
+    return (
+      pos: _point((outerRadius + innerRadius) / 2, a),
+      angle: a + math.pi / 2,
+    );
+  }
 }
 
-/// 按住说话底部贴底面板：面板底色 + 最底深灰半弧（真弧线），
-/// 半弧上方一条更深的弧带、弧顶一条细高光，与左右中灰弧区分层。
+/// 按住说话面板绘制：左右环带弧区（浅灰，滑入高亮）+ 底部浅蓝弧线
+/// + 黑体倾斜标签。armed 区按 armedScale 以内端为原点弹跳放大。
 class _HoldPanelPainter extends CustomPainter {
+  const _HoldPanelPainter({
+    required this.geometry,
+    required this.cancelArmed,
+    required this.transcribeArmed,
+    required this.armedScale,
+  });
+
+  final _HoldGeometry geometry;
+  final bool cancelArmed;
+  final bool transcribeArmed;
+  final double armedScale;
+
+  void _drawZone(Canvas canvas, {required bool isLeft, required bool armed}) {
+    final Path path = geometry.zonePath(isLeft: isLeft);
+    canvas.save();
+    if (armed && armedScale != 1.0) {
+      final Offset pivot = geometry.innerCenter(isLeft: isLeft);
+      canvas.translate(pivot.dx, pivot.dy);
+      canvas.scale(armedScale);
+      canvas.translate(-pivot.dx, -pivot.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = armed ? const Color(0xFFD9EEFB) : const Color(0xFFF2F2F2),
+    );
+    // 标签：黑体、倾斜贴弧带中心
+    final pose = geometry.labelPose(isLeft: isLeft);
+    final TextPainter tp = TextPainter(
+      text: TextSpan(
+        text: isLeft ? '取消' : '转文字',
+        style: const TextStyle(
+          color: Color(0xFF111111),
+          fontSize: 21,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    canvas.save();
+    canvas.translate(pose.pos.dx, pose.pos.dy);
+    canvas.rotate(pose.angle);
+    tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+    canvas.restore();
+    canvas.restore();
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    final double w = size.width;
-    final double h = size.height;
-    // 面板底色
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = const Color(0xFF404040),
-    );
-    // 最底深灰半弧：弧顶在面板约 64% 高处，两端落到面板底角
-    final double rise = h * 0.36;
-    final Path arc = Path()
-      ..moveTo(0, h)
-      ..quadraticBezierTo(w / 2, h - rise * 2, w, h)
-      ..close();
-    canvas.drawPath(arc, Paint()..color = const Color(0xFF1F1F1F));
-    // 半弧上方的弧带（比面板深、比半弧浅）
-    final Path band = Path()
-      ..moveTo(-12, h - 2)
-      ..quadraticBezierTo(w / 2, h - rise * 2 - 16, w + 12, h - 2);
+    _drawZone(canvas, isLeft: true, armed: cancelArmed);
+    _drawZone(canvas, isLeft: false, armed: transcribeArmed);
     canvas.drawPath(
-      band,
+      geometry.linePath(),
       Paint()
-        ..color = const Color(0xFF2E2E2E)
+        ..color = const Color(0xFFBFE3F5)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 14,
-    );
-    // 弧顶细高光，勾出弧线轮廓
-    final Path edge = Path()
-      ..moveTo(0, h)
-      ..quadraticBezierTo(w / 2, h - rise * 2, w, h);
-    canvas.drawPath(
-      edge,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.10)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 2.5,
     );
   }
 
   @override
-  bool shouldRepaint(_HoldPanelPainter oldDelegate) => false;
+  bool shouldRepaint(_HoldPanelPainter oldDelegate) =>
+      oldDelegate.cancelArmed != cancelArmed ||
+      oldDelegate.transcribeArmed != transcribeArmed ||
+      oldDelegate.armedScale != armedScale;
 }
